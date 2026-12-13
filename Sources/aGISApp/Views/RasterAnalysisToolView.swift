@@ -10,6 +10,8 @@ struct RasterAnalysisToolView: View {
     @State private var mode = "Spectral index"
     @State private var index: RasterSpectralIndex = .ndvi
     @State private var terrainOperation: RasterTerrainOperation = .slope
+    @State private var curvatureType: RasterCurvatureType = .profile
+    @State private var curvatureBand = "1"
     @State private var mathOperation: RasterMathOperation = .add
     @State private var mathBandA = "1"
     @State private var mathBandB = "2"
@@ -83,6 +85,7 @@ struct RasterAnalysisToolView: View {
                         Text("Spectral index").tag("Spectral index")
                         Text("Raster calculator").tag("Raster calculator")
                         Text("Terrain").tag("Terrain")
+                        Text("Curvature").tag("Curvature")
                         Text("Reclassify").tag("Reclassify")
                         Text("Reproject / resample").tag("Reproject / resample")
                         Text("Hydrology (TWI / SPI)").tag("Hydrology")
@@ -185,6 +188,16 @@ struct RasterAnalysisToolView: View {
                         Text("Inputs must be aligned to the same grid and CRS. Slope values must be degrees; flow accumulation should be upstream cell counts. Specific catchment area = flow accumulation × cell size.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if mode == "Curvature" {
+                        Picker("Curvature type", selection: $curvatureType) {
+                            ForEach(RasterCurvatureType.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        bandField("Elevation band", value: $curvatureBand)
+                        Text("Computes profile or plan curvature from a 3×3 DEM neighbourhood. The DEM must be north-up and in a projected CRS with metre units; edge cells and NoData neighbourhoods are written as NoData.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } else if mode == "Reproject / resample" {
                         bandField("Target EPSG", value: $targetEPSG)
                         HStack {
@@ -266,6 +279,7 @@ struct RasterAnalysisToolView: View {
     }
 
     private var validParameters: Bool {
+        if mode == "Curvature" { return (Int(curvatureBand) ?? 0) > 0 }
         if mode == "Terrain" { return true }
         if mode == "Reclassify" {
             let band = Int(reclassBand) ?? 0
@@ -330,7 +344,9 @@ struct RasterAnalysisToolView: View {
         }
 
         let operationName: String
-        if mode == "Terrain" {
+        if mode == "Curvature" {
+            operationName = curvatureType.rawValue.replacingOccurrences(of: " ", with: "_")
+        } else if mode == "Terrain" {
             operationName = terrainOperation.rawValue
         } else if mode == "Reclassify" {
             operationName = "Reclass_B\(reclassBand)_C\(reclassClasses)"
@@ -355,6 +371,8 @@ struct RasterAnalysisToolView: View {
         )
         let selectedIndex = index
         let selectedTerrain = terrainOperation
+        let selectedCurvature = curvatureType
+        let selectedCurvatureBand = Int(curvatureBand) ?? 1
         let selectedMathOperation = mathOperation
         let mathBands = (Int(mathBandA) ?? 1, Int(mathBandB) ?? 1)
         let selectedReclassBand = Int(reclassBand) ?? 1
@@ -394,7 +412,14 @@ struct RasterAnalysisToolView: View {
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    if selectedMode == "Terrain" {
+                    if selectedMode == "Curvature" {
+                        try RasterCurvatureService.calculate(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            bandNumber: selectedCurvatureBand,
+                            type: selectedCurvature
+                        )
+                    } else if selectedMode == "Terrain" {
                         try RasterAnalysisService.terrain(
                             sourceURL: sourceURL,
                             outputURL: outputURL,
