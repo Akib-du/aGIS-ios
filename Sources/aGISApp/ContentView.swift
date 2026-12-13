@@ -46,6 +46,8 @@ struct ContentView: View {
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
     @State private var pendingGeoPackage: PendingGeoPackage?
+    @State private var rasterPreviewLayerID: UUID?
+    @State private var showRasterPreview = false
     @State private var digitizingGeometryType: String?
     @State private var digitizingLayerID: UUID?
     @State private var sketchCoordinates: [CLLocationCoordinate2D] = []
@@ -203,6 +205,17 @@ struct ContentView: View {
                 }
             }
         }
+        .sheet(isPresented: $showRasterPreview) {
+            if let layerID = rasterPreviewLayerID,
+               let raster = layers.first(where: { $0.id == layerID })?.raster {
+                RasterPreviewView(
+                    layerName: layers.first(where: { $0.id == layerID })?.name ?? "Raster layer",
+                    raster: raster
+                )
+            } else {
+                ContentUnavailableView("Raster unavailable", systemImage: "photo")
+            }
+        }
         .alert("aGIS", isPresented: Binding(
             get: { alertMessage != nil },
             set: { if !$0 { alertMessage = nil } }
@@ -308,6 +321,14 @@ struct ContentView: View {
                         Label("Attribute table", systemImage: "tablecells")
                     }
                 }
+                if layer.raster != nil {
+                    Button {
+                        rasterPreviewLayerID = layer.id
+                        showRasterPreview = true
+                    } label: {
+                        Label("Preview raster", systemImage: "photo")
+                    }
+                }
                 Button(role: .destructive) {
                     removeLayer(layer)
                 } label: {
@@ -326,6 +347,9 @@ struct ContentView: View {
     private func layerDetail(_ layer: MapLayer) -> String {
         if layer.kind == .vector && !layer.features.isEmpty {
             return "Vector • \(layer.features.count) features • \(layer.crs)"
+        }
+        if layer.kind == .raster, layer.raster != nil {
+            return "Raster • GDAL loaded • EPSG:3857 cache"
         }
         return layer.sourceURL == nil ? layer.kind.rawValue : "\(layer.kind.rawValue) • local file"
     }
@@ -560,6 +584,7 @@ struct ContentView: View {
 
             var importedCount = 0
             var parsedVectorFileCount = 0
+            var parsedRasterFileCount = 0
             var pendingTableCount = 0
             var failures: [String] = []
             var handledPaths = Set<String>()
@@ -650,6 +675,8 @@ struct ContentView: View {
 
                 let kind = LayerKind.from(fileExtension: destination.pathExtension)
                 var features: [GeoJSONFeature] = []
+                var raster: GDALRaster?
+                var rasterCacheURL: URL?
                 var shouldAddFileLayer = true
 
                 if ["geojson", "json"].contains(ext) {
@@ -684,6 +711,29 @@ struct ContentView: View {
                     } catch {
                         failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
                     }
+                } else if ["tif", "tiff"].contains(ext) {
+                    do {
+                        let rasterCacheFolder = importFolder.appendingPathComponent("RasterCache", isDirectory: true)
+                        try fileManager.createDirectory(at: rasterCacheFolder, withIntermediateDirectories: true)
+                        let cacheURL = rasterCacheFolder.appendingPathComponent(
+                            "\(UUID().uuidString)_3857.tif"
+                        )
+                        guard let loadedRaster = await GDALRaster.load(
+                            from: destination,
+                            cacheTo: cacheURL
+                        ) else {
+                            throw NSError(
+                                domain: "aGIS.GDAL",
+                                code: 1,
+                                userInfo: [NSLocalizedDescriptionKey: "GDAL could not open or reproject this raster."]
+                            )
+                        }
+                        raster = loadedRaster
+                        rasterCacheURL = cacheURL
+                        parsedRasterFileCount += 1
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
                 }
 
                 if shouldAddFileLayer {
@@ -693,7 +743,9 @@ struct ContentView: View {
                         color: color(for: kind),
                         sourceURL: destination,
                         features: features,
-                        crs: "EPSG:4326"
+                        crs: raster == nil ? "EPSG:4326" : "EPSG:3857",
+                        raster: raster,
+                        rasterCacheURL: rasterCacheURL
                     )
                     layers.insert(layer, at: 0)
                     selectedLayerID = layer.id
@@ -704,7 +756,7 @@ struct ContentView: View {
                 }
             }
 
-            var message = "Imported \(importedCount) dataset(s). \(parsedVectorFileCount) vector dataset(s) were decoded and are ready to display."
+            var message = "Imported \(importedCount) dataset(s). \(parsedVectorFileCount) vector dataset(s) decoded; \(parsedRasterFileCount) GeoTIFF raster(s) loaded by GDAL and ready for preview."
             if pendingTableCount > 0 {
                 message += " Choose the GeoPackage feature table(s) in the open table selector."
             }
