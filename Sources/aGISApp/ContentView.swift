@@ -199,8 +199,16 @@ struct ContentView: View {
         )
         .fileExporter(
             isPresented: $isExportingProject,
-            document: GISProjectDocument(project: makeProject()),
-            contentType: .json,
+            document: GISProjectDocument(
+                project: makeProject(),
+                sourceURLs: Dictionary(uniqueKeysWithValues: layers.compactMap { layer in
+                    layer.sourceURL.map { (layer.id.uuidString, $0) }
+                }),
+                rasterCacheURLs: Dictionary(uniqueKeysWithValues: layers.compactMap { layer in
+                    layer.rasterCacheURL.map { (layer.id.uuidString, $0) }
+                })
+            ),
+            contentType: .data,
             defaultFilename: "aGIS_Project.agis",
             onCompletion: handleProjectSave
         )
@@ -1028,43 +1036,66 @@ struct ContentView: View {
             alertMessage = "Could not open project: \(error.localizedDescription)"
         case .success(let urls):
             guard let url = urls.first else { return }
-            let hasAccess = url.startAccessingSecurityScopedResource()
-            defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let project = try JSONDecoder().decode(GISProject.self, from: Data(contentsOf: url))
-                guard project.format == "agis-project", project.version <= GISProject.currentVersion else {
-                    throw CocoaError(.fileReadUnsupportedScheme)
+            Task { await openProject(at: url) }
+        }
+    }
+
+    @MainActor
+    private func openProject(at url: URL) async {
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let decoded = try GISProjectBundleService.decode(Data(contentsOf: url))
+            let project = decoded.project
+            var restoredLayers: [MapLayer] = []
+
+            for item in project.layers {
+                let kind = LayerKind(rawValue: item.kind) ?? .unknown
+                let sourceURL = GISProjectBundleService.resolve(item.sourceRelativePath, under: decoded.dataDirectory)
+                let cacheURL = GISProjectBundleService.resolve(item.rasterCacheRelativePath, under: decoded.dataDirectory)
+                var raster: GDALRaster?
+                if kind == .raster {
+                    if let cacheURL {
+                        raster = await GDALRaster.open(warped: cacheURL)
+                    }
+                    if raster == nil, let sourceURL, let cacheURL {
+                        raster = await GDALRaster.load(from: sourceURL, cacheTo: cacheURL)
+                    }
                 }
-                layers = project.layers.map { item in
-                    let kind = LayerKind(rawValue: item.kind) ?? .unknown
-                    return MapLayer(
-                        id: UUID(uuidString: item.id) ?? UUID(),
-                        name: item.name,
-                        kind: kind,
-                        isVisible: item.visible,
-                        color: color(for: kind),
-                        features: item.features,
-                        crs: item.crs
-                    )
-                }
-                selectedLayerID = project.activeLayerID.flatMap(UUID.init(uuidString:))
-                currentMapCoordinate = CLLocationCoordinate2D(
-                    latitude: project.mapView.latitude,
-                    longitude: project.mapView.longitude
-                )
-                currentMapZoom = project.mapView.zoom
-                selectedBasemap = GISBasemap(rawValue: project.mapView.basemap) ?? .standard
-                cameraPosition = .region(MKCoordinateRegion(
-                    center: currentMapCoordinate,
-                    span: MKCoordinateSpan(
-                        latitudeDelta: max(0.001, 180 / pow(2, project.mapView.zoom)),
-                        longitudeDelta: max(0.001, 360 / pow(2, project.mapView.zoom))
-                    )
+                restoredLayers.append(MapLayer(
+                    id: UUID(uuidString: item.id) ?? UUID(),
+                    name: item.name,
+                    kind: kind,
+                    isVisible: item.visible,
+                    color: color(for: kind),
+                    sourceURL: sourceURL,
+                    features: item.features,
+                    crs: item.crs,
+                    raster: raster,
+                    rasterCacheURL: cacheURL
                 ))
-                alertMessage = "Opened aGIS project: \(project.name). Vector feature data and map view were restored. External source files are not copied into the project yet."
-            } catch {
-                alertMessage = "Project could not be opened: \(error.localizedDescription)"
             }
+
+            layers = restoredLayers
+            undoStack.removeAll()
+            redoStack.removeAll()
+            selectedLayerID = project.activeLayerID.flatMap(UUID.init(uuidString:))
+            currentMapCoordinate = CLLocationCoordinate2D(
+                latitude: project.mapView.latitude,
+                longitude: project.mapView.longitude
+            )
+            currentMapZoom = project.mapView.zoom
+            selectedBasemap = GISBasemap(rawValue: project.mapView.basemap) ?? .standard
+            cameraPosition = .region(MKCoordinateRegion(
+                center: currentMapCoordinate,
+                span: MKCoordinateSpan(
+                    latitudeDelta: max(0.001, 180 / pow(2, project.mapView.zoom)),
+                    longitudeDelta: max(0.001, 360 / pow(2, project.mapView.zoom))
+                )
+            ))
+            alertMessage = "Opened aGIS project: \(project.name). Embedded vector and raster source data has been restored."
+        } catch {
+            alertMessage = "Project could not be opened: \(error.localizedDescription)"
         }
     }
 
@@ -1152,7 +1183,13 @@ struct ContentView: View {
                     colorHex: "",
                     features: layer.features,
                     sourceFilename: layer.sourceURL?.lastPathComponent,
-                    crs: layer.crs
+                    crs: layer.crs,
+                    sourceRelativePath: layer.sourceURL.map { url in
+                        "Data/\(layer.id.uuidString)/source/\(url.lastPathComponent)"
+                    },
+                    rasterCacheRelativePath: layer.rasterCacheURL.map { url in
+                        "Data/\(layer.id.uuidString)/cache/\(url.lastPathComponent)"
+                    }
                 )
             },
             activeLayerID: selectedLayerID?.uuidString,
