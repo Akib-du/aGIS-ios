@@ -36,6 +36,18 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Configure iOS SDK SQLite for SwiftPM
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/agis-pkgconfig"
+          cat > "$RUNNER_TEMP/agis-pkgconfig/sqlite3.pc" <<'EOF'
+          Name: SQLite
+          Description: SQLite provided by the selected Apple SDK
+          Version: 3.54.1
+          Libs: -lsqlite3
+          Cflags:
+          EOF
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/agis-pkgconfig" >> "$GITHUB_ENV"
       - name: Build for iOS Simulator
         run: |
           xcodebuild \
