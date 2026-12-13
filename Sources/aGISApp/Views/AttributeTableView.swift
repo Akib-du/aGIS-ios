@@ -7,27 +7,58 @@ struct AttributeTableView: View {
     @State private var searchText = ""
     @State private var showingAddFieldAlert = false
     @State private var newFieldName = ""
+    @State private var sortField = "__row__"
+    @State private var sortAscending = true
 
     private struct EditTarget: Identifiable {
         let index: Int
         let id: String
     }
 
+    private var availableSortFields: [String] {
+        Set(layer.features.flatMap { Array(($0.properties ?? [:]).keys) }).sorted()
+    }
+
     private var visibleFeatureIndices: [Int] {
-        let allIndices = Array(layer.features.indices)
-        guard !searchText.isEmpty else { return allIndices }
-        return allIndices.filter { index in
+        let matching = Array(layer.features.indices).filter { index in
+            guard !searchText.isEmpty else { return true }
             let feature = layer.features[index]
             if feature.displayName.localizedCaseInsensitiveContains(searchText) {
                 return true
             }
-            for (key, value) in feature.properties ?? [:] {
-                if key.localizedCaseInsensitiveContains(searchText)
-                    || value.displayString.localizedCaseInsensitiveContains(searchText) {
-                    return true
-                }
+            return (feature.properties ?? [:]).contains { key, value in
+                key.localizedCaseInsensitiveContains(searchText)
+                    || value.displayString.localizedCaseInsensitiveContains(searchText)
             }
-            return false
+        }
+
+        guard sortField != "__row__" else {
+            return sortAscending ? matching : matching.reversed()
+        }
+        return matching.sorted { leftIndex, rightIndex in
+            let left = layer.features[leftIndex]
+            let right = layer.features[rightIndex]
+            let leftValue = sortField == "__name__"
+                ? left.displayName
+                : (left.properties?[sortField]?.displayString ?? "")
+            let rightValue = sortField == "__name__"
+                ? right.displayName
+                : (right.properties?[sortField]?.displayString ?? "")
+
+            let comparison: ComparisonResult
+            if let leftNumber = Double(leftValue), let rightNumber = Double(rightValue) {
+                comparison = leftNumber == rightNumber
+                    ? .orderedSame
+                    : (leftNumber < rightNumber ? .orderedAscending : .orderedDescending)
+            } else {
+                comparison = leftValue.localizedStandardCompare(rightValue)
+            }
+            if comparison == .orderedSame {
+                return left.id < right.id
+            }
+            return sortAscending
+                ? comparison == .orderedAscending
+                : comparison == .orderedDescending
         }
     }
 
@@ -38,6 +69,14 @@ struct AttributeTableView: View {
                     LabeledContent("Layer", value: layer.name)
                     LabeledContent("Feature count", value: String(layer.features.count))
                     LabeledContent("CRS", value: layer.crs)
+                    Picker("Sort by", selection: $sortField) {
+                        Text("Original order").tag("__row__")
+                        Text("Feature name").tag("__name__")
+                        ForEach(availableSortFields, id: \.self) { field in
+                            Text(field).tag(field)
+                        }
+                    }
+                    Toggle("Ascending", isOn: $sortAscending)
                 }
 
                 Section("Records • \(visibleFeatureIndices.count)") {
