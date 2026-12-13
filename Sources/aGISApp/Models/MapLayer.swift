@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import GDALKit
 
 struct MapLayer: Identifiable, Hashable {
     let id: UUID
@@ -10,6 +11,8 @@ struct MapLayer: Identifiable, Hashable {
     var sourceURL: URL?
     var features: [GeoJSONFeature]
     var crs: String
+    var raster: GDALRaster?
+    var rasterCacheURL: URL?
 
     init(
         id: UUID = UUID(),
@@ -19,7 +22,9 @@ struct MapLayer: Identifiable, Hashable {
         color: Color,
         sourceURL: URL? = nil,
         features: [GeoJSONFeature] = [],
-        crs: String = "EPSG:4326"
+        crs: String = "EPSG:4326",
+        raster: GDALRaster? = nil,
+        rasterCacheURL: URL? = nil
     ) {
         self.id = id
         self.name = name
@@ -29,6 +34,8 @@ struct MapLayer: Identifiable, Hashable {
         self.sourceURL = sourceURL
         self.features = features
         self.crs = crs
+        self.raster = raster
+        self.rasterCacheURL = rasterCacheURL
     }
 
     static func == (lhs: MapLayer, rhs: MapLayer) -> Bool {
