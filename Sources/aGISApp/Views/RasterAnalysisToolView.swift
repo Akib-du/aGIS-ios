@@ -1,4 +1,5 @@
 import SwiftUI
+import GDALKit
 
 struct RasterAnalysisToolView: View {
     @Binding var layers: [MapLayer]

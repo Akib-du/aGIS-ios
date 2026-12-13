@@ -201,7 +201,7 @@ private final class KMLParserDelegate: NSObject, XMLParserDelegate {
             ringIsActive = false
         }
         if element == "polygon" {
-            if let outer = polygonRings.first {
+            if !polygonRings.isEmpty {
                 appendFeature(type: "Polygon", coordinates: .array(polygonRings.map { .array($0) }))
             }
             polygonRings = []

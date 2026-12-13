@@ -22,7 +22,7 @@ enum KMZService {
             throw KMZError.archiveHasNoKML
         }
         var data = Data()
-        try archive.extract(entry) { chunk in
+        _ = try archive.extract(entry) { chunk in
             data.append(chunk)
         }
         return try KMLService.decode(data)

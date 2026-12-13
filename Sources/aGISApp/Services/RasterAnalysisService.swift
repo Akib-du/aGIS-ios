@@ -80,6 +80,7 @@ enum RasterAnalysisService {
         guard requiredBands.allSatisfy({ $0 >= 1 && $0 <= bandCount }) else {
             throw RasterAnalysisError.unsupportedBandCount
         }
+        let uniqueRequiredBands = Array(Set(requiredBands)).sorted()
         if index == .savi && (!soilAdjustment.isFinite || soilAdjustment < 0 || soilAdjustment > 1) {
             throw RasterAnalysisError.invalidBand
         }
@@ -107,9 +108,16 @@ enum RasterAnalysisService {
         let creationDescription = "aGIS \(index.rawValue)"
         creationDescription.withCString { GDALSetDescription(outputBand, $0) }
 
-        let bands = Dictionary(uniqueKeysWithValues: requiredBands.map { number in
+        let bands = Dictionary(uniqueKeysWithValues: uniqueRequiredBands.map { number in
             (number, GDALGetRasterBand(source, Int32(number)))
         })
+        var sourceNoData: [Int: Float] = [:]
+        for bandNumber in uniqueRequiredBands {
+            guard let band = bands[bandNumber] ?? nil else { throw RasterAnalysisError.invalidBand }
+            var hasNoData: Int32 = 0
+            let value = GDALGetRasterNoDataValue(band, &hasNoData)
+            if hasNoData != 0 { sourceNoData[bandNumber] = Float(value) }
+        }
         guard bands.values.allSatisfy({ $0 != nil }) else { throw RasterAnalysisError.invalidBand }
 
         let rowBlock = 256
@@ -119,7 +127,7 @@ enum RasterAnalysisService {
             let count = width * rows
             var values: [Int: [Float]] = [:]
 
-            for bandNumber in requiredBands {
+            for bandNumber in uniqueRequiredBands {
                 guard let band = bands[bandNumber] ?? nil else { throw RasterAnalysisError.invalidBand }
                 var buffer = [Float](repeating: 0, count: count)
                 let status = buffer.withUnsafeMutableBufferPointer { ptr in
@@ -159,12 +167,23 @@ enum RasterAnalysisService {
                 }
 
                 guard a.isFinite, b.isFinite else { continue }
+                let bandA: Int
+                let bandB: Int
+                switch index {
+                case .ndvi, .savi: bandA = nirBand; bandB = redBand
+                case .ndbi: bandA = swirBand; bandB = nirBand
+                case .ndwi: bandA = greenBand; bandB = nirBand
+                case .mndwi: bandA = greenBand; bandB = swirBand
+                }
+                if sourceNoData[bandA] == a || sourceNoData[bandB] == b { continue }
                 let denominator = a + b
                 guard abs(denominator) > 0.000001 else { continue }
                 var value = (a - b) / denominator
                 if index == .savi {
-                    value *= Float(1.0 + soilAdjustment)
-                    value = (a - b) / (denominator + Float(soilAdjustment)) * Float(1.0 + soilAdjustment)
+                    let soilFactor = Float(soilAdjustment)
+                    let saviDenominator = denominator + soilFactor
+                    guard abs(saviDenominator) > 0.000001 else { continue }
+                    value = (a - b) / saviDenominator * (1.0 + soilFactor)
                 }
                 if value.isFinite { result[pixel] = value }
             }

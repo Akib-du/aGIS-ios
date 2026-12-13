@@ -110,6 +110,7 @@ struct VectorBufferToolView: View {
         guard let source = selectedSource, let distance = parsedDistance else { return }
         let inputFeatures = source.features
         let sourceName = source.name
+        let shouldDissolve = dissolve
         isProcessing = true
 
         Task {
@@ -118,7 +119,7 @@ struct VectorBufferToolView: View {
                     try GISProcessingService.buffer(
                         features: inputFeatures,
                         distanceMeters: distance,
-                        dissolve: dissolve
+                        dissolve: shouldDissolve
                     )
                 }.value
 
