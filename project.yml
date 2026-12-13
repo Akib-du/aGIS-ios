@@ -8,12 +8,29 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+packages:
+  gis-tools:
+    url: https://github.com/Outdooractive/gis-tools
+    from: 3.0.0
+  gis-tools-shapefile:
+    url: https://github.com/Outdooractive/gis-tools-shapefile
+    from: 3.0.0
+  gis-tools-geopackage:
+    url: https://github.com/Outdooractive/gis-tools-geopackage
+    from: 3.0.0
 targets:
   aGIS:
     type: application
     platform: iOS
     sources:
       - path: Sources/aGISApp
+    dependencies:
+      - package: gis-tools
+        product: GISTools
+      - package: gis-tools-shapefile
+        product: GISToolsShapefile
+      - package: gis-tools-geopackage
+        product: GISToolsGeoPackage
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agis.ios
