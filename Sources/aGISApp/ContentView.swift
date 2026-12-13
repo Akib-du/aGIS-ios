@@ -47,6 +47,7 @@ struct ContentView: View {
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
     @State private var showBufferTool = false
+    @State private var showGeoprocessing = false
     @State private var pendingGeoPackage: PendingGeoPackage?
     @State private var rasterPreviewLayerID: UUID?
     @State private var showRasterPreview = false
@@ -180,6 +181,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showBufferTool) {
             VectorBufferToolView(layers: $layers, activeLayerID: $selectedLayerID)
+        }
+        .sheet(isPresented: $showGeoprocessing) {
+            GISProcessingToolView(layers: $layers, activeLayerID: $selectedLayerID)
         }
         .sheet(item: $pendingGeoPackage) { package in
             NavigationStack {
@@ -467,7 +471,7 @@ struct ContentView: View {
                     Button {
                         selectedTab = tab
                         if tab == "Analysis" {
-                            showBufferTool = true
+                            showGeoprocessing = true
                         } else if tab != "Map" {
                             alertMessage = "\(tab) workspace is being connected to the GIS engine."
                         }

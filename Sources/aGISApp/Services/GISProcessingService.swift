@@ -1,6 +1,13 @@
 import Foundation
 import GISTools
 
+enum PolygonOverlayOperation: String, CaseIterable, Identifiable {
+    case intersection = "Intersection"
+    case difference = "Difference"
+    case union = "Union"
+    var id: String { rawValue }
+}
+
 enum GISProcessingError: LocalizedError {
     case invalidDistance
     case invalidInput
@@ -80,4 +87,92 @@ enum GISProcessingService {
         }
         return try GeoJSONService.decode(resultData).features
     }
+
+    static func merge(
+        first: [GeoJSONFeature],
+        second: [GeoJSONFeature]
+    ) throws -> [GeoJSONFeature] {
+        guard !first.isEmpty || !second.isEmpty else { throw GISProcessingError.invalidInput }
+        return first + second
+    }
+
+    /// Clips vector features to the bounding rectangle of an overlay layer.
+    static func clip(
+        features: [GeoJSONFeature],
+        byMask mask: [GeoJSONFeature]
+    ) throws -> [GeoJSONFeature] {
+        let source = try featureCollection(features)
+        let overlay = try featureCollection(mask)
+        guard let bounds = overlay.calculateBoundingBox() else {
+            throw GISProcessingError.invalidInput
+        }
+        guard let clipped = source.clipped(to: bounds) else { return [] }
+        return try decode(clipped)
+    }
+
+    /// Dissolves polygon and multipolygon features by a selected attribute.
+    static func dissolve(
+        features: [GeoJSONFeature],
+        by field: String
+    ) throws -> [GeoJSONFeature] {
+        guard !field.isEmpty else { throw GISProcessingError.invalidInput }
+        let source = try featureCollection(features)
+        let result = source.dissolved(by: field)
+        return try decode(result)
+    }
+
+    static func convexHull(features: [GeoJSONFeature]) throws -> [GeoJSONFeature] {
+        let source = try featureCollection(features)
+        guard let hull = source.convexHull() else { throw GISProcessingError.noBufferResult }
+        let collection = GISTools.FeatureCollection(GISTools.Feature(hull), calculateBoundingBox: true)
+        return try decode(collection)
+    }
+
+    /// Polygon overlay uses the GISTools projection-aware boolean geometry operations.
+    static func polygonOverlay(
+        sourceFeatures: [GeoJSONFeature],
+        maskFeatures: [GeoJSONFeature],
+        operation: PolygonOverlayOperation
+    ) throws -> [GeoJSONFeature] {
+        let source = try featureCollection(sourceFeatures).projected(to: .epsg3857)
+        let mask = try featureCollection(maskFeatures).projected(to: .epsg3857)
+        guard let unionMask = mask.union(),
+              let maskGeometry = unionMask.features.first?.geometry as? GISTools.PolygonGeometry else {
+            throw GISProcessingError.invalidInput
+        }
+
+        let result = source.features.compactMap { feature -> GISTools.Feature? in
+            guard let geometry = feature.geometry as? GISTools.PolygonGeometry else { return nil }
+            let output: GISTools.PolygonGeometry?
+            switch operation {
+            case .intersection:
+                output = geometry.intersection(with: maskGeometry)
+            case .difference:
+                output = geometry.difference(with: maskGeometry)
+            case .union:
+                output = geometry.union(with: maskGeometry)
+            }
+            guard let output else { return nil }
+            return GISTools.Feature(output, id: feature.id, properties: feature.properties)
+        }
+        guard !result.isEmpty else { return [] }
+        let collection = GISTools.FeatureCollection(result, calculateBoundingBox: true)
+            .projected(to: .epsg4326)
+        return try decode(collection)
+    }
+
+    private static func featureCollection(_ features: [GeoJSONFeature]) throws -> GISTools.FeatureCollection {
+        guard !features.isEmpty else { throw GISProcessingError.invalidInput }
+        let data = try GeoJSONService.encode(features)
+        guard let collection = GISTools.FeatureCollection(jsonData: data) else {
+            throw GISProcessingError.invalidInput
+        }
+        return collection
+    }
+
+    private static func decode(_ collection: GISTools.FeatureCollection) throws -> [GeoJSONFeature] {
+        guard let data = collection.asJsonData() else { throw GISProcessingError.serializationFailed }
+        return try GeoJSONService.decode(data).features
+    }
+
 }
