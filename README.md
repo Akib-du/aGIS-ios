@@ -11,12 +11,16 @@ This repository is an actively developed native SwiftUI application. The current
 - Local import staging in the app's Documents directory.
 - GeoJSON Feature and FeatureCollection import, including arbitrary feature properties.
 - Map drawing for Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon and GeometryCollection components supported by the current renderer.
-- Editable attribute table for loaded GeoJSON feature properties.
+- Editable attribute table with search, new fields and per-feature deletion.
 - GeoJSON export for the selected vector layer.
 - Versioned .agis JSON project save/open for loaded vector features, layer state and map view.
+- Basic KML Point/LineString import and export.
+- MapKit Road/Satellite/Hybrid styles, coordinate readout and location control.
+- Point, LineString and Polygon digitizing.
+- Layer properties, display colour and Zoom to Layer.
 - GitHub Actions build for the iOS Simulator.
 
-**Important:** This is not yet a full GIS engine. Shapefile, GeoPackage, File Geodatabase, KML/KMZ and raster files may be copied into local app storage and listed, but they are not yet decoded or rendered. GDAL, PROJ, GEOS, a raster pipeline, digitizing, full editing, geoprocessing, remote-sensing tools and print layout are not yet integrated. See ROADMAP.md for the parity checklist.
+**Important:** This is not yet a full GIS engine. Shapefile, GeoPackage, File Geodatabase, KMZ and raster files may be copied into local app storage and listed, but they are not yet decoded or rendered. KML handling is currently limited to Point and LineString placemarks. GDAL, PROJ, GEOS, a raster pipeline, digitizing, full editing, geoprocessing, remote-sensing tools and print layout are not yet integrated. See ROADMAP.md for the parity checklist.
 
 ## Target feature set
 
