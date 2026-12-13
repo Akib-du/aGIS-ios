@@ -8,6 +8,8 @@ struct MapLayer: Identifiable, Hashable {
     var isVisible: Bool
     var color: Color
     var sourceURL: URL?
+    var features: [GeoJSONFeature]
+    var crs: String
 
     init(
         id: UUID = UUID(),
@@ -15,7 +17,9 @@ struct MapLayer: Identifiable, Hashable {
         kind: LayerKind,
         isVisible: Bool = true,
         color: Color,
-        sourceURL: URL? = nil
+        sourceURL: URL? = nil,
+        features: [GeoJSONFeature] = [],
+        crs: String = "EPSG:4326"
     ) {
         self.id = id
         self.name = name
@@ -23,6 +27,8 @@ struct MapLayer: Identifiable, Hashable {
         self.isVisible = isVisible
         self.color = color
         self.sourceURL = sourceURL
+        self.features = features
+        self.crs = crs
     }
 
     static func == (lhs: MapLayer, rhs: MapLayer) -> Bool {
@@ -52,7 +58,7 @@ enum LayerKind: String, CaseIterable {
     static func from(fileExtension: String) -> LayerKind {
         switch fileExtension.lowercased() {
         case "tif", "tiff", "img", "vrt": return .raster
-        case "shp", "gpkg", "geojson", "json", "kml", "kmz", "gpx": return .vector
+        case "shp", "gpkg", "geojson", "json", "kml", "kmz", "gpx", "zip": return .vector
         default: return .unknown
         }
     }
