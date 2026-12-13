@@ -11,6 +11,9 @@ struct FeatureEditToolView: View {
     @State private var featureID: String?
     @State private var eastText = "0"
     @State private var northText = "0"
+    @State private var vertexNumberText = "1"
+    @State private var vertexEastText = "0"
+    @State private var vertexNorthText = "0"
     @State private var errorMessage: String?
 
     private var vectorLayers: [MapLayer] {
@@ -31,6 +34,9 @@ struct FeatureEditToolView: View {
     private var selectedFeature: GeoJSONFeature? {
         guard let layer = selectedLayer, let index = selectedFeatureIndex else { return nil }
         return layer.features[index]
+    }
+    private var vertexCount: Int {
+        selectedFeature.map(FeatureGeometryEditService.vertexCount(in:)) ?? 0
     }
 
     init(
@@ -69,6 +75,9 @@ struct FeatureEditToolView: View {
                                 Text(feature.displayName).tag(Optional(feature.id))
                             }
                         }
+                        Text("\(vertexCount) coordinate vertex/vertices")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -98,6 +107,56 @@ struct FeatureEditToolView: View {
                         Label("Apply move", systemImage: "move.3d")
                     }
                     .disabled(selectedFeature == nil || eastValue == nil || northValue == nil)
+                }
+
+                Section("Move vertex") {
+                    HStack {
+                        Text("Vertex (1–\(max(1, vertexCount)))")
+                        Spacer()
+                        TextField("Index", text: $vertexNumberText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                    }
+                    HStack {
+                        Text("East / West (m)")
+                        Spacer()
+                        TextField("Metres", text: $vertexEastText)
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 110)
+                    }
+                    HStack {
+                        Text("North / South (m)")
+                        Spacer()
+                        TextField("Metres", text: $vertexNorthText)
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 110)
+                    }
+                    Button {
+                        moveVertex()
+                    } label: {
+                        Label("Move selected vertex", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                    }
+                    .disabled(
+                        selectedFeature == nil
+                            || vertexIndex == nil
+                            || vertexEastValue == nil
+                            || vertexNorthValue == nil
+                    )
+                }
+
+                Section("Geometry validation") {
+                    Button {
+                        validateGeometry()
+                    } label: {
+                        Label("Validate selected geometry", systemImage: "checkmark.seal")
+                    }
+                    .disabled(selectedFeature == nil)
+                    Text("Checks coordinate ranges, minimum line vertices and closed polygon rings.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("Feature operations") {
@@ -135,6 +194,18 @@ struct FeatureEditToolView: View {
         guard let value = Double(northText), value.isFinite else { return nil }
         return value
     }
+    private var vertexIndex: Int? {
+        guard let value = Int(vertexNumberText), value > 0, value <= vertexCount else { return nil }
+        return value
+    }
+    private var vertexEastValue: Double? {
+        guard let value = Double(vertexEastText), value.isFinite else { return nil }
+        return value
+    }
+    private var vertexNorthValue: Double? {
+        guard let value = Double(vertexNorthText), value.isFinite else { return nil }
+        return value
+    }
 
     private func recordEdit() {
         undoStack.append(layers)
@@ -156,6 +227,38 @@ struct FeatureEditToolView: View {
         )
         activeLayerID = layers[layerIndex].id
         errorMessage = "Feature geometry moved in the project layer. Export the layer to save the modified geometry to a new dataset."
+    }
+
+    private func moveVertex() {
+        guard let layerIndex = selectedLayerIndex,
+              let featureIndex = selectedFeatureIndex,
+              let vertex = vertexIndex,
+              let east = vertexEastValue,
+              let north = vertexNorthValue else { return }
+        let original = layers[layerIndex].features[featureIndex]
+        guard let updated = FeatureGeometryEditService.movedVertex(
+            in: original,
+            oneBasedIndex: vertex,
+            eastMeters: east,
+            northMeters: north
+        ) else {
+            errorMessage = "The requested vertex could not be moved."
+            return
+        }
+        recordEdit()
+        layers[layerIndex].features[featureIndex] = updated
+        activeLayerID = layers[layerIndex].id
+        errorMessage = "Vertex \(vertex) moved. Export the layer to save the modified geometry to a new dataset."
+    }
+
+    private func validateGeometry() {
+        guard let feature = selectedFeature else { return }
+        switch FeatureGeometryEditService.validate(feature) {
+        case .success:
+            errorMessage = "Geometry validation passed."
+        case .failure(let error):
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func deleteFeature() {
