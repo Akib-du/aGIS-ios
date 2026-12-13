@@ -17,6 +17,11 @@ struct RasterAnalysisToolView: View {
     @State private var greenBand = "3"
     @State private var nirBand = "8"
     @State private var swirBand = "11"
+    @State private var hydrologyFlowLayerID: UUID?
+    @State private var hydrologySlopeBand = "1"
+    @State private var hydrologyFlowBand = "1"
+    @State private var hydrologyCellSize = "30"
+    @State private var hydrologyIndex: HydrologyRasterIndex = .twi
     @State private var reclassBand = "1"
     @State private var reclassClasses = "5"
     @State private var targetEPSG = "32646"
@@ -67,6 +72,7 @@ struct RasterAnalysisToolView: View {
                         Text("Terrain").tag("Terrain")
                         Text("Reclassify").tag("Reclassify")
                         Text("Reproject / resample").tag("Reproject / resample")
+                        Text("Hydrology (TWI / SPI)").tag("Hydrology")
                     }
                     if mode == "Spectral index" {
                         Picker("Index", selection: $index) {
@@ -99,6 +105,28 @@ struct RasterAnalysisToolView: View {
                         bandField("Input band", value: $reclassBand)
                         bandField("Number of classes (2–32)", value: $reclassClasses)
                         Text("Divides the valid band value range into equal intervals. Output classes are stored as integer values 1…N; NoData pixels remain NoData (-1).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if mode == "Hydrology" {
+                        Picker("Index", selection: $hydrologyIndex) {
+                            ForEach(HydrologyRasterIndex.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        Picker("Slope raster (degrees)", selection: $sourceLayerID) {
+                            ForEach(rasterLayers) { layer in
+                                Text(layer.name).tag(Optional(layer.id))
+                            }
+                        }
+                        Picker("Flow accumulation raster", selection: $hydrologyFlowLayerID) {
+                            ForEach(rasterLayers.filter { $0.id != sourceLayerID }) { layer in
+                                Text(layer.name).tag(Optional(layer.id))
+                            }
+                        }
+                        bandField("Slope band", value: $hydrologySlopeBand)
+                        bandField("Flow accumulation band", value: $hydrologyFlowBand)
+                        bandField("Cell size (metres)", value: $hydrologyCellSize)
+                        Text("Inputs must be aligned to the same grid and CRS. Slope values must be degrees; flow accumulation should be upstream cell counts. Specific catchment area = flow accumulation × cell size.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if mode == "Reproject / resample" {
@@ -188,6 +216,13 @@ struct RasterAnalysisToolView: View {
             let classes = Int(reclassClasses) ?? 0
             return band > 0 && (2...32).contains(classes)
         }
+        if mode == "Hydrology" {
+            return hydrologyFlowLayerID != nil
+                && hydrologyFlowLayerID != sourceLayerID
+                && (Int(hydrologySlopeBand) ?? 0) > 0
+                && (Int(hydrologyFlowBand) ?? 0) > 0
+                && (Double(hydrologyCellSize).map { $0.isFinite && $0 > 0 } ?? false)
+        }
         if mode == "Reproject / resample" {
             let epsg = Int(targetEPSG) ?? 0
             let resolution = targetResolution.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -219,6 +254,8 @@ struct RasterAnalysisToolView: View {
             operationName = terrainOperation.rawValue
         } else if mode == "Reclassify" {
             operationName = "Reclass_B\(reclassBand)_C\(reclassClasses)"
+        } else if mode == "Hydrology" {
+            operationName = hydrologyIndex == .twi ? "TWI" : "SPI"
         } else if mode == "Reproject / resample" {
             operationName = "EPSG\(targetEPSG)_\(resampling.gdalName)"
         } else if mode == "Raster calculator" {
@@ -239,6 +276,11 @@ struct RasterAnalysisToolView: View {
         let selectedReclassBand = Int(reclassBand) ?? 1
         let selectedClassCount = Int(reclassClasses) ?? 5
         let selectedTargetEPSG = Int(targetEPSG) ?? 32646
+        let selectedHydrologyIndex = hydrologyIndex
+        let selectedSlopeBand = Int(hydrologySlopeBand) ?? 1
+        let selectedFlowBand = Int(hydrologyFlowBand) ?? 1
+        let selectedCellSize = Double(hydrologyCellSize) ?? 30
+        let flowAccumulationURL = rasterLayers.first(where: { $0.id == hydrologyFlowLayerID })?.sourceURL
         let resolutionText = targetResolution.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedResolution = resolutionText.isEmpty ? nil : Double(resolutionText)
         let selectedResampling = resampling
@@ -267,6 +309,19 @@ struct RasterAnalysisToolView: View {
                             outputURL: outputURL,
                             bandNumber: selectedReclassBand,
                             classCount: selectedClassCount
+                        )
+                    } else if selectedMode == "Hydrology" {
+                        guard let flowAccumulationURL else {
+                            throw RasterHydrologyError.cannotOpenInput
+                        }
+                        try RasterHydrologyService.calculate(
+                            slopeURL: sourceURL,
+                            flowAccumulationURL: flowAccumulationURL,
+                            outputURL: outputURL,
+                            slopeBandNumber: selectedSlopeBand,
+                            accumulationBandNumber: selectedFlowBand,
+                            cellSizeMeters: selectedCellSize,
+                            index: selectedHydrologyIndex
                         )
                     } else if selectedMode == "Reproject / resample" {
                         try RasterAnalysisService.reproject(
