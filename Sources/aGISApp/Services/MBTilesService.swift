@@ -80,15 +80,15 @@ enum MBTilesError: LocalizedError {
 enum MBTilesService {
     static func inspect(_ url: URL) throws -> MBTilesMetadata {
         let database = try openDatabase(url)
-        defer { agis_sqlite3_close(database) }
+        defer { agis_agis_sqlite3_close(database) }
 
         var metadata: [String: String] = [:]
         var statement: OpaquePointer?
-        guard "SELECT name, value FROM metadata".withCString { agis_sqlite3_prepare_v2(database, $0, -1, &statement, nil) } == SQLITE_OK,
+        guard "SELECT name, value FROM metadata".withCString { agis_sqlite3_prepare_v2(database, $0, -1, &statement, nil) } == MBTilesSQLite.ok,
               let statement else {
             throw MBTilesError.invalidSchema
         }
-        defer { agis_sqlite3_finalize(statement) }
+        defer { agis_agis_sqlite3_finalize(statement) }
 
         while agis_sqlite3_step(statement) == MBTilesSQLite.row {
             guard let keyPointer = agis_sqlite3_column_text(statement, 0),
@@ -105,7 +105,7 @@ enum MBTilesService {
         }
 
         var countStatement: OpaquePointer?
-        guard "SELECT COUNT(*) FROM tiles".withCString { agis_sqlite3_prepare_v2(database, $0, -1, &countStatement, nil) } == SQLITE_OK,
+        guard "SELECT COUNT(*) FROM tiles".withCString { agis_sqlite3_prepare_v2(database, $0, -1, &countStatement, nil) } == MBTilesSQLite.ok,
               let countStatement else {
             throw MBTilesError.invalidSchema
         }
@@ -143,13 +143,13 @@ enum MBTilesService {
         row: Int
     ) -> Data? {
         guard let database = try? openDatabase(databaseURL) else { return nil }
-        defer { sqlite3_close(database) }
+        defer { agis_sqlite3_close(database) }
 
         let sql = "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ? LIMIT 1"
         var statement: OpaquePointer?
         guard sql.withCString({ agis_sqlite3_prepare_v2(database, $0, -1, &statement, nil) }) == MBTilesSQLite.ok,
               let statement else { return nil }
-        defer { sqlite3_finalize(statement) }
+        defer { agis_sqlite3_finalize(statement) }
 
         agis_sqlite3_bind_int(statement, 1, Int32(zoom))
         agis_sqlite3_bind_int(statement, 2, Int32(column))
@@ -157,7 +157,7 @@ enum MBTilesService {
 
         guard agis_sqlite3_step(statement) == MBTilesSQLite.row,
               let blob = agis_sqlite3_column_blob(statement, 0) else { return nil }
-        let length = Int(sqlite3_column_bytes(statement, 0))
+        let length = Int(agis_sqlite3_column_bytes(statement, 0))
         guard length > 0 else { return nil }
         return Data(bytes: blob, count: length)
     }
@@ -165,9 +165,9 @@ enum MBTilesService {
     private static func openDatabase(_ url: URL) throws -> OpaquePointer {
         var database: OpaquePointer?
         let flags = MBTilesSQLite.openReadOnly | MBTilesSQLite.openFullMutex
-        guard url.path.withCString { agis_sqlite3_open_v2($0, &database, flags, nil) } == SQLITE_OK,
+        guard url.path.withCString { agis_sqlite3_open_v2($0, &database, flags, nil) } == MBTilesSQLite.ok,
               let database else {
-            if let database { sqlite3_close(database) }
+            if let database { agis_sqlite3_close(database) }
             throw MBTilesError.cannotOpen
         }
         return database
