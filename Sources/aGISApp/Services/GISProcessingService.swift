@@ -142,7 +142,15 @@ enum GISProcessingService {
         }
 
         let result = source.features.compactMap { feature -> GISTools.Feature? in
-            guard let geometry = feature.geometry as? GISTools.PolygonGeometry else { return nil }
+            guard let inputGeometry = feature.geometry else { return nil }
+            let geometry: GISTools.MultiPolygon
+            if let multiPolygon = inputGeometry as? GISTools.MultiPolygon {
+                geometry = multiPolygon
+            } else if let polygon = inputGeometry as? GISTools.Polygon {
+                geometry = GISTools.MultiPolygon([polygon])
+            } else {
+                return nil
+            }
             let output: GISTools.PolygonGeometry?
             switch operation {
             case .intersection:
