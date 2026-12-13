@@ -3,6 +3,21 @@ import MapKit
 import GDALKit
 import UniformTypeIdentifiers
 
+private struct RasterMapImage: @unchecked Sendable {
+    let image: CGImage
+    let bounds: MercatorBounds
+}
+
+private struct RasterMapReference: @unchecked Sendable {
+    let raster: GDALRaster
+}
+
+private struct RasterGeographicBounds {
+    let northWest: CLLocationCoordinate2D
+    let southEast: CLLocationCoordinate2D
+    let center: CLLocationCoordinate2D
+}
+
 private struct PendingGeoPackage: Identifiable {
     let id = UUID()
     let url: URL
@@ -35,6 +50,7 @@ private enum GISBasemap: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @State private var layers: [MapLayer] = []
+    @State private var rasterMapImages: [UUID: RasterMapImage] = [:]
     @State private var undoStack: [[MapLayer]] = []
     @State private var redoStack: [[MapLayer]] = []
     @State private var selectedTab = "Map"
@@ -473,7 +489,33 @@ struct ContentView: View {
             ZStack(alignment: .bottomLeading) {
                 MapReader { proxy in
                     Map(position: $cameraPosition) {
-                        ForEach(layers.filter(\.isVisible)) { layer in
+                        ForEach(layers.filter({ $0.isVisible && $0.kind == .raster && rasterMapImages[$0.id] != nil })) { layer in
+                            if let rasterImage = rasterMapImages[layer.id] {
+                                let geographic = geographicBounds(rasterImage.bounds)
+                                let northWestPoint = proxy.convert(geographic.northWest, to: .local)
+                                let southEastPoint = proxy.convert(geographic.southEast, to: .local)
+                                let centerPoint = proxy.convert(geographic.center, to: .local)
+                                if let northWestPoint, let southEastPoint, let centerPoint {
+                                    let width = abs(southEastPoint.x - northWestPoint.x)
+                                    let height = abs(southEastPoint.y - northWestPoint.y)
+                                    let offset = CGPoint(
+                                        x: (northWestPoint.x + southEastPoint.x) / 2 - centerPoint.x,
+                                        y: (northWestPoint.y + southEastPoint.y) / 2 - centerPoint.y
+                                    )
+                                    Annotation(layer.name, coordinate: geographic.center, anchor: .center) {
+                                        Image(decorative: rasterImage.image, scale: 1)
+                                            .resizable()
+                                            .interpolation(.none)
+                                            .frame(width: max(1, width), height: max(1, height))
+                                            .opacity(0.78)
+                                            .offset(x: offset.x, y: offset.y)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                            }
+                        }
+
+                        ForEach(layers.filter({ $0.isVisible && $0.kind == .vector })) { layer in
                             ForEach(layer.features) { feature in
                                 if let geometry = feature.geometry {
                                     ForEach(Array(geometry.pointCoordinates.enumerated()), id: \.offset) { _, coordinate in
@@ -530,6 +572,64 @@ struct ContentView: View {
             }
         }
         .background(Color(uiColor: .systemBackground))
+        .task {
+            await loadRasterMapImages()
+        }
+        .onChange(of: layers.map(\.id)) { _, ids in
+            rasterMapImages = rasterMapImages.filter { ids.contains($0.key) }
+            Task { await loadRasterMapImages() }
+        }
+    }
+
+    @MainActor
+    private func loadRasterMapImages() async {
+        for layer in layers where layer.kind == .raster && rasterMapImages[layer.id] == nil {
+            guard let raster = layer.raster else { continue }
+            let bounds = raster.bounds
+            let widthSpan = max(1, bounds.maxX - bounds.minX)
+            let heightSpan = max(1, bounds.maxY - bounds.minY)
+            let aspect = widthSpan / heightSpan
+            let maxDimension = 1536
+            let outputWidth = aspect >= 1
+                ? maxDimension
+                : max(128, Int(Double(maxDimension) * aspect))
+            let outputHeight = aspect >= 1
+                ? max(128, Int(Double(maxDimension) / aspect))
+                : maxDimension
+            let reference = RasterMapReference(raster: raster)
+            let rendered = await Task.detached(priority: .utility) {
+                reference.raster.readImage(
+                    minX: bounds.minX,
+                    maxX: bounds.maxX,
+                    minY: bounds.minY,
+                    maxY: bounds.maxY,
+                    outW: outputWidth,
+                    outH: outputHeight
+                )
+            }.value
+            if let rendered {
+                rasterMapImages[layer.id] = RasterMapImage(
+                    image: rendered.image,
+                    bounds: rendered.bounds
+                )
+            }
+        }
+    }
+
+    private func geographicBounds(_ bounds: MercatorBounds) -> RasterGeographicBounds {
+        func coordinate(x: Double, y: Double) -> CLLocationCoordinate2D {
+            let radius = 6_378_137.0
+            let longitude = x / radius * 180 / .pi
+            let latitude = (2 * atan(exp(y / radius)) - .pi / 2) * 180 / .pi
+            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        }
+        let northWest = coordinate(x: bounds.minX, y: bounds.maxY)
+        let southEast = coordinate(x: bounds.maxX, y: bounds.minY)
+        let center = coordinate(
+            x: (bounds.minX + bounds.maxX) / 2,
+            y: (bounds.minY + bounds.maxY) / 2
+        )
+        return RasterGeographicBounds(northWest: northWest, southEast: southEast, center: center)
     }
 
     private var basemapMenu: some View {
