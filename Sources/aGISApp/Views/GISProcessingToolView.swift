@@ -144,7 +144,7 @@ struct GISProcessingToolView: View {
         return d
     }
     private var canRun: Bool {
-        guard !isProcessing, let source else { return false }
+        guard !isProcessing, source != nil else { return false }
         if operation == .buffer { return distance != nil }
         if operation == .dissolve { return !dissolveField.isEmpty }
         if operation.needsOverlay { return overlay != nil }
