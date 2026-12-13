@@ -50,6 +50,8 @@ enum RasterAnalysisError: LocalizedError {
     case createFailed
     case writeFailed
     case unsupportedBandCount
+    case invalidClassCount
+    case emptyRasterRange
 
     var errorDescription: String? {
         switch self {
@@ -59,6 +61,8 @@ enum RasterAnalysisError: LocalizedError {
         case .createFailed: return "GDAL could not create the output GeoTIFF."
         case .writeFailed: return "GDAL could not write the analysis result."
         case .unsupportedBandCount: return "The input dataset does not contain enough bands for this index."
+        case .invalidClassCount: return "Choose between 2 and 32 output classes."
+        case .emptyRasterRange: return "The selected raster band contains no valid value range for reclassification."
         }
     }
 }
@@ -326,6 +330,124 @@ enum RasterAnalysisService {
                     0, Int32(row), Int32(width), Int32(rows),
                     pointer.baseAddress, Int32(width), Int32(rows),
                     GDT_Float32, 0, 0
+                )
+            }
+            guard writeStatus == CE_None else { throw RasterAnalysisError.writeFailed }
+            row += rows
+        }
+        GDALFlushCache(output)
+    }
+
+    /// Reclassifies one raster band into equal-interval integer classes.
+    /// NoData and non-finite pixels remain NoData in the output.
+    static func reclassify(
+        sourceURL: URL,
+        outputURL: URL,
+        bandNumber: Int,
+        classCount: Int
+    ) throws {
+        guard (2...32).contains(classCount) else {
+            throw RasterAnalysisError.invalidClassCount
+        }
+        guard let source = GDALOpen(sourceURL.path, GA_ReadOnly) else {
+            throw RasterAnalysisError.cannotOpen
+        }
+        defer { GDALClose(source) }
+
+        let width = Int(GDALGetRasterXSize(source))
+        let height = Int(GDALGetRasterYSize(source))
+        let bandCount = Int(GDALGetRasterCount(source))
+        guard width > 0, height > 0 else { throw RasterAnalysisError.cannotOpen }
+        guard bandNumber >= 1, bandNumber <= bandCount,
+              let sourceBand = GDALGetRasterBand(source, Int32(bandNumber)) else {
+            throw RasterAnalysisError.invalidBand
+        }
+
+        var hasNoData: Int32 = 0
+        let sourceNoData = Float(GDALGetRasterNoDataValue(sourceBand, &hasNoData))
+        var minimum = Double.greatestFiniteMagnitude
+        var maximum = -Double.greatestFiniteMagnitude
+        let rowBlock = 256
+        var row = 0
+
+        // First pass computes the valid data range in bounded memory blocks.
+        while row < height {
+            let rows = min(rowBlock, height - row)
+            let count = width * rows
+            var values = [Float](repeating: 0, count: count)
+            let status = values.withUnsafeMutableBufferPointer { pointer in
+                GDALRasterIO(
+                    sourceBand, GF_Read,
+                    0, Int32(row), Int32(width), Int32(rows),
+                    pointer.baseAddress, Int32(width), Int32(rows),
+                    GDT_Float32, 0, 0
+                )
+            }
+            guard status == CE_None else { throw RasterAnalysisError.readFailed }
+            for value in values {
+                guard value.isFinite, hasNoData == 0 || value != sourceNoData else { continue }
+                minimum = min(minimum, Double(value))
+                maximum = max(maximum, Double(value))
+            }
+            row += rows
+        }
+        guard minimum.isFinite, maximum.isFinite, maximum > minimum else {
+            throw RasterAnalysisError.emptyRasterRange
+        }
+
+        var geotransform = [Double](repeating: 0, count: 6)
+        let hasTransform = GDALGetGeoTransform(source, &geotransform) == CE_None
+        let projection = GDALGetProjectionRef(source)
+        guard let driver = "GTiff".withCString({ GDALGetDriverByName($0) }) else {
+            throw RasterAnalysisError.createFailed
+        }
+        try? FileManager.default.removeItem(at: outputURL)
+        let output = outputURL.path.withCString {
+            GDALCreate(driver, $0, Int32(width), Int32(height), 1, GDT_Int16, nil)
+        }
+        guard let output else { throw RasterAnalysisError.createFailed }
+        defer { GDALClose(output) }
+
+        if hasTransform { GDALSetGeoTransform(output, &geotransform) }
+        if let projection { GDALSetProjection(output, projection) }
+        guard let outputBand = GDALGetRasterBand(output, 1) else {
+            throw RasterAnalysisError.createFailed
+        }
+        GDALSetRasterNoDataValue(outputBand, -1)
+        let description = "Equal interval reclass: \(classCount) classes"
+        description.withCString { GDALSetDescription(outputBand, $0) }
+
+        row = 0
+        while row < height {
+            let rows = min(rowBlock, height - row)
+            let count = width * rows
+            var values = [Float](repeating: 0, count: count)
+            let readStatus = values.withUnsafeMutableBufferPointer { pointer in
+                GDALRasterIO(
+                    sourceBand, GF_Read,
+                    0, Int32(row), Int32(width), Int32(rows),
+                    pointer.baseAddress, Int32(width), Int32(rows),
+                    GDT_Float32, 0, 0
+                )
+            }
+            guard readStatus == CE_None else { throw RasterAnalysisError.readFailed }
+
+            var classes = [Int16](repeating: -1, count: count)
+            let range = maximum - minimum
+            for index in values.indices {
+                let value = values[index]
+                guard value.isFinite, hasNoData == 0 || value != sourceNoData else { continue }
+                let normalized = (Double(value) - minimum) / range
+                let classIndex = min(classCount, max(1, Int(floor(normalized * Double(classCount))) + 1))
+                classes[index] = Int16(classIndex)
+            }
+
+            let writeStatus = classes.withUnsafeMutableBufferPointer { pointer in
+                GDALRasterIO(
+                    outputBand, GF_Write,
+                    0, Int32(row), Int32(width), Int32(rows),
+                    pointer.baseAddress, Int32(width), Int32(rows),
+                    GDT_Int16, 0, 0
                 )
             }
             guard writeStatus == CE_None else { throw RasterAnalysisError.writeFailed }
