@@ -1,6 +1,54 @@
 import Foundation
-import SQLite3
 import MapKit
+
+@_silgen_name("sqlite3_open_v2")
+private func agis_sqlite3_open_v2(
+    _ filename: UnsafePointer<CChar>,
+    _ database: UnsafeMutablePointer<OpaquePointer?>,
+    _ flags: Int32,
+    _ vfs: UnsafePointer<CChar>?
+) -> Int32
+
+@_silgen_name("sqlite3_close")
+private func agis_sqlite3_close(_ database: OpaquePointer?) -> Int32
+
+@_silgen_name("sqlite3_prepare_v2")
+private func agis_sqlite3_prepare_v2(
+    _ database: OpaquePointer?,
+    _ sql: UnsafePointer<CChar>,
+    _ byteCount: Int32,
+    _ statement: UnsafeMutablePointer<OpaquePointer?>,
+    _ tail: UnsafeMutablePointer<UnsafePointer<CChar>?>?
+) -> Int32
+
+@_silgen_name("sqlite3_finalize")
+private func agis_sqlite3_finalize(_ statement: OpaquePointer?) -> Int32
+
+@_silgen_name("sqlite3_step")
+private func agis_sqlite3_step(_ statement: OpaquePointer?) -> Int32
+
+@_silgen_name("sqlite3_column_text")
+private func agis_sqlite3_column_text(_ statement: OpaquePointer?, _ column: Int32) -> UnsafePointer<UInt8>?
+
+@_silgen_name("sqlite3_column_bytes")
+private func agis_sqlite3_column_bytes(_ statement: OpaquePointer?, _ column: Int32) -> Int32
+
+@_silgen_name("sqlite3_column_int64")
+private func agis_sqlite3_column_int64(_ statement: OpaquePointer?, _ column: Int32) -> Int64
+
+@_silgen_name("sqlite3_column_blob")
+private func agis_sqlite3_column_blob(_ statement: OpaquePointer?, _ column: Int32) -> UnsafeRawPointer?
+
+@_silgen_name("sqlite3_bind_int")
+private func agis_sqlite3_bind_int(_ statement: OpaquePointer?, _ index: Int32, _ value: Int32) -> Int32
+
+private enum MBTilesSQLite {
+    static let ok: Int32 = 0
+    static let row: Int32 = 100
+    static let openReadOnly: Int32 = 0x00000001
+    static let openFullMutex: Int32 = 0x00010000
+}
+
 
 struct MBTilesMetadata: Sendable {
     var name: String
@@ -32,32 +80,38 @@ enum MBTilesError: LocalizedError {
 enum MBTilesService {
     static func inspect(_ url: URL) throws -> MBTilesMetadata {
         let database = try openDatabase(url)
-        defer { sqlite3_close(database) }
+        defer { agis_sqlite3_close(database) }
 
         var metadata: [String: String] = [:]
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, "SELECT name, value FROM metadata", -1, &statement, nil) == SQLITE_OK,
+        guard "SELECT name, value FROM metadata".withCString { agis_sqlite3_prepare_v2(database, $0, -1, &statement, nil) } == SQLITE_OK,
               let statement else {
             throw MBTilesError.invalidSchema
         }
-        defer { sqlite3_finalize(statement) }
+        defer { agis_sqlite3_finalize(statement) }
 
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let keyPointer = sqlite3_column_text(statement, 0),
-                  let valuePointer = sqlite3_column_text(statement, 1) else { continue }
-            let key = String(cString: keyPointer)
-            let value = String(cString: valuePointer)
+        while agis_sqlite3_step(statement) == MBTilesSQLite.row {
+            guard let keyPointer = agis_sqlite3_column_text(statement, 0),
+                  let valuePointer = agis_sqlite3_column_text(statement, 1) else { continue }
+            let key = String(decoding: UnsafeBufferPointer(
+                start: keyPointer,
+                count: Int(agis_agis_sqlite3_column_bytes(statement, 0))
+            ), as: UTF8.self)
+            let value = String(decoding: UnsafeBufferPointer(
+                start: valuePointer,
+                count: Int(agis_sqlite3_column_bytes(statement, 1))
+            ), as: UTF8.self)
             metadata[key] = value
         }
 
         var countStatement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM tiles", -1, &countStatement, nil) == SQLITE_OK,
+        guard "SELECT COUNT(*) FROM tiles".withCString { agis_sqlite3_prepare_v2(database, $0, -1, &countStatement, nil) } == SQLITE_OK,
               let countStatement else {
             throw MBTilesError.invalidSchema
         }
-        defer { sqlite3_finalize(countStatement) }
-        guard sqlite3_step(countStatement) == SQLITE_ROW else { throw MBTilesError.invalidSchema }
-        let count = Int(sqlite3_column_int64(countStatement, 0))
+        defer { agis_sqlite3_finalize(countStatement) }
+        guard agis_sqlite3_step(countStatement) == MBTilesSQLite.row else { throw MBTilesError.invalidSchema }
+        let count = Int(agis_sqlite3_column_int64(countStatement, 0))
         guard count > 0 else { throw MBTilesError.noTiles }
 
         let zoomMin = Int(metadata["minzoom"] ?? "") ?? 0
@@ -93,16 +147,16 @@ enum MBTilesService {
 
         let sql = "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ? LIMIT 1"
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+        guard sql.withCString({ agis_sqlite3_prepare_v2(database, $0, -1, &statement, nil) }) == MBTilesSQLite.ok,
               let statement else { return nil }
         defer { sqlite3_finalize(statement) }
 
-        sqlite3_bind_int(statement, 1, Int32(zoom))
-        sqlite3_bind_int(statement, 2, Int32(column))
-        sqlite3_bind_int(statement, 3, Int32(row))
+        agis_sqlite3_bind_int(statement, 1, Int32(zoom))
+        agis_sqlite3_bind_int(statement, 2, Int32(column))
+        agis_sqlite3_bind_int(statement, 3, Int32(row))
 
-        guard sqlite3_step(statement) == SQLITE_ROW,
-              let blob = sqlite3_column_blob(statement, 0) else { return nil }
+        guard agis_sqlite3_step(statement) == MBTilesSQLite.row,
+              let blob = agis_sqlite3_column_blob(statement, 0) else { return nil }
         let length = Int(sqlite3_column_bytes(statement, 0))
         guard length > 0 else { return nil }
         return Data(bytes: blob, count: length)
@@ -110,8 +164,8 @@ enum MBTilesService {
 
     private static func openDatabase(_ url: URL) throws -> OpaquePointer {
         var database: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK,
+        let flags = MBTilesSQLite.openReadOnly | MBTilesSQLite.openFullMutex
+        guard url.path.withCString { agis_sqlite3_open_v2($0, &database, flags, nil) } == SQLITE_OK,
               let database else {
             if let database { sqlite3_close(database) }
             throw MBTilesError.cannotOpen
