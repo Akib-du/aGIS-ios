@@ -17,6 +17,8 @@ struct RasterAnalysisToolView: View {
     @State private var greenBand = "3"
     @State private var nirBand = "8"
     @State private var swirBand = "11"
+    @State private var reclassBand = "1"
+    @State private var reclassClasses = "5"
     @State private var soilAdjustment = "0.5"
     @State private var isProcessing = false
     @State private var errorMessage: String?
@@ -60,6 +62,7 @@ struct RasterAnalysisToolView: View {
                         Text("Spectral index").tag("Spectral index")
                         Text("Raster calculator").tag("Raster calculator")
                         Text("Terrain").tag("Terrain")
+                        Text("Reclassify").tag("Reclassify")
                     }
                     if mode == "Spectral index" {
                         Picker("Index", selection: $index) {
@@ -86,6 +89,12 @@ struct RasterAnalysisToolView: View {
                         bandField("Band A", value: $mathBandA)
                         bandField("Band B", value: $mathBandB)
                         Text("B\(mathBandA) \(mathOperation.symbol) B\(mathBandB). Division by zero and source NoData pixels are written as NoData in the output.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if mode == "Reclassify" {
+                        bandField("Input band", value: $reclassBand)
+                        bandField("Number of classes (2–32)", value: $reclassClasses)
+                        Text("Divides the valid band value range into equal intervals. Output classes are stored as integer values 1…N; NoData pixels remain NoData (-1).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -152,6 +161,11 @@ struct RasterAnalysisToolView: View {
 
     private var validParameters: Bool {
         if mode == "Terrain" { return true }
+        if mode == "Reclassify" {
+            let band = Int(reclassBand) ?? 0
+            let classes = Int(reclassClasses) ?? 0
+            return band > 0 && (2...32).contains(classes)
+        }
         if mode == "Raster calculator" {
             return (Int(mathBandA) ?? 0) > 0 && (Int(mathBandB) ?? 0) > 0
         }
@@ -175,6 +189,8 @@ struct RasterAnalysisToolView: View {
         let operationName: String
         if mode == "Terrain" {
             operationName = terrainOperation.rawValue
+        } else if mode == "Reclassify" {
+            operationName = "Reclass_B\(reclassBand)_C\(reclassClasses)"
         } else if mode == "Raster calculator" {
             operationName = "BandMath_\(mathOperation.rawValue)_B\(mathBandA)_B\(mathBandB)"
         } else {
@@ -190,6 +206,8 @@ struct RasterAnalysisToolView: View {
         let selectedTerrain = terrainOperation
         let selectedMathOperation = mathOperation
         let mathBands = (Int(mathBandA) ?? 1, Int(mathBandB) ?? 1)
+        let selectedReclassBand = Int(reclassBand) ?? 1
+        let selectedClassCount = Int(reclassClasses) ?? 5
         let bands = (
             Int(redBand) ?? 1,
             Int(greenBand) ?? 1,
@@ -208,6 +226,13 @@ struct RasterAnalysisToolView: View {
                             sourceURL: sourceURL,
                             outputURL: outputURL,
                             operation: selectedTerrain
+                        )
+                    } else if selectedMode == "Reclassify" {
+                        try RasterAnalysisService.reclassify(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            bandNumber: selectedReclassBand,
+                            classCount: selectedClassCount
                         )
                     } else if selectedMode == "Raster calculator" {
                         try RasterAnalysisService.calculateMath(
