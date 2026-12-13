@@ -9,6 +9,10 @@ struct ContentView: View {
     @State private var isImportingData = false
     @State private var isOpeningProject = false
     @State private var isExportingProject = false
+    @State private var isExportingGeoJSON = false
+    @State private var geoJSONExportData = Data()
+    @State private var geoJSONExportFilename = "Layer.geojson"
+    @State private var attributeLayerID: UUID?
     @State private var alertMessage: String?
 
     @State private var cameraPosition: MapCameraPosition = .region(
@@ -53,6 +57,19 @@ struct ContentView: View {
                                 Label("Save project", systemImage: "square.and.arrow.down")
                             }
                             .disabled(layers.isEmpty)
+                            Divider()
+                            Button {
+                                attributeLayerID = selectedLayerID ?? layers.first?.id
+                            } label: {
+                                Label("Attribute table", systemImage: "tablecells")
+                            }
+                            .disabled(selectedLayer?.features.isEmpty != false)
+                            Button {
+                                prepareGeoJSONExport()
+                            } label: {
+                                Label("Export selected as GeoJSON", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(selectedLayer?.features.isEmpty != false)
                         } label: {
                             Label("Project", systemImage: "square.stack.3d.up")
                         }
@@ -78,6 +95,20 @@ struct ContentView: View {
             defaultFilename: "aGIS_Project.agis",
             onCompletion: handleProjectSave
         )
+        .fileExporter(
+            isPresented: $isExportingGeoJSON,
+            document: GeoJSONFileDocument(data: geoJSONExportData),
+            contentType: .json,
+            defaultFilename: geoJSONExportFilename,
+            onCompletion: handleGeoJSONSave
+        )
+        .sheet(item: $attributeLayerID) { layerID in
+            if let index = layers.firstIndex(where: { $0.id == layerID }) {
+                AttributeTableView(layer: $layers[index])
+            } else {
+                ContentUnavailableView("Layer unavailable", systemImage: "tablecells")
+            }
+        }
         .alert("aGIS", isPresented: Binding(
             get: { alertMessage != nil },
             set: { if !$0 { alertMessage = nil } }
@@ -373,6 +404,31 @@ struct ContentView: View {
             alertMessage = "Project saved: \(url.lastPathComponent)"
         case .failure(let error):
             alertMessage = "Project save failed: \(error.localizedDescription)"
+        }
+    }
+
+    private var selectedLayer: MapLayer? {
+        guard let selectedLayerID else { return layers.first }
+        return layers.first(where: { $0.id == selectedLayerID })
+    }
+
+    private func prepareGeoJSONExport() {
+        guard let layer = selectedLayer else { return }
+        do {
+            geoJSONExportData = try GeoJSONService.encode(layer.features)
+            geoJSONExportFilename = "\(layer.name.replacingOccurrences(of: " ", with: "_")).geojson"
+            isExportingGeoJSON = true
+        } catch {
+            alertMessage = "GeoJSON export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleGeoJSONSave(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            alertMessage = "GeoJSON exported: \(url.lastPathComponent)"
+        case .failure(let error):
+            alertMessage = "GeoJSON export failed: \(error.localizedDescription)"
         }
     }
 
