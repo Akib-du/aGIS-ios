@@ -25,6 +25,7 @@ struct GISProjectLayer: Codable, Identifiable {
     var crs: String = "EPSG:4326"
     var sourceRelativePath: String?
     var rasterCacheRelativePath: String?
+    var rasterOpacity: Double? = nil
 }
 
 struct GISMapView: Codable {

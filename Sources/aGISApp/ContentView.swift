@@ -540,7 +540,7 @@ struct ContentView: View {
                                             .resizable()
                                             .interpolation(.none)
                                             .frame(width: max(1, width), height: max(1, height))
-                                            .opacity(0.78)
+                                            .opacity(layer.rasterOpacity)
                                             .offset(x: offset.x, y: offset.y)
                                             .allowsHitTesting(false)
                                     }
@@ -1322,7 +1322,8 @@ struct ContentView: View {
                     features: item.features,
                     crs: item.crs,
                     raster: raster,
-                    rasterCacheURL: cacheURL
+                    rasterCacheURL: cacheURL,
+                    rasterOpacity: item.rasterOpacity ?? 0.78
                 ))
             }
 
@@ -1489,7 +1490,8 @@ struct ContentView: View {
                     },
                     rasterCacheRelativePath: layer.rasterCacheURL.map { url in
                         "Data/\(layer.id.uuidString)/cache/\(url.lastPathComponent)"
-                    }
+                    },
+                    rasterOpacity: layer.rasterOpacity
                 )
             },
             activeLayerID: selectedLayerID?.uuidString,

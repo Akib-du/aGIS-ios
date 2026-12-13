@@ -13,6 +13,7 @@ struct MapLayer: Identifiable, Hashable {
     var crs: String
     var raster: GDALRaster?
     var rasterCacheURL: URL?
+    var rasterOpacity: Double
 
     init(
         id: UUID = UUID(),
@@ -24,7 +25,8 @@ struct MapLayer: Identifiable, Hashable {
         features: [GeoJSONFeature] = [],
         crs: String = "EPSG:4326",
         raster: GDALRaster? = nil,
-        rasterCacheURL: URL? = nil
+        rasterCacheURL: URL? = nil,
+        rasterOpacity: Double = 0.78
     ) {
         self.id = id
         self.name = name
@@ -36,6 +38,7 @@ struct MapLayer: Identifiable, Hashable {
         self.crs = crs
         self.raster = raster
         self.rasterCacheURL = rasterCacheURL
+        self.rasterOpacity = min(1, max(0, rasterOpacity))
     }
 
     static func == (lhs: MapLayer, rhs: MapLayer) -> Bool {

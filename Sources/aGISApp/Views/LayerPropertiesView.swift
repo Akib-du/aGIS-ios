@@ -6,12 +6,14 @@ struct LayerPropertiesView: View {
     @State private var layerName: String
     @State private var layerColor: Color
     @State private var layerIsVisible: Bool
+    @State private var rasterOpacity: Double
 
     init(layer: Binding<MapLayer>) {
         self._layer = layer
         _layerName = State(initialValue: layer.wrappedValue.name)
         _layerColor = State(initialValue: layer.wrappedValue.color)
         _layerIsVisible = State(initialValue: layer.wrappedValue.isVisible)
+        _rasterOpacity = State(initialValue: layer.wrappedValue.rasterOpacity)
     }
 
     var body: some View {
@@ -21,6 +23,18 @@ struct LayerPropertiesView: View {
                     TextField("Layer name", text: $layerName)
                     Toggle("Visible", isOn: $layerIsVisible)
                     ColorPicker("Layer symbol colour", selection: $layerColor)
+                    if layer.kind == .raster {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Raster opacity")
+                                Spacer()
+                                Text("\(Int(rasterOpacity * 100))%")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $rasterOpacity, in: 0...1)
+                        }
+                    }
                 }
                 Section("Dataset information") {
                     LabeledContent("Type", value: layer.kind.rawValue)
@@ -48,6 +62,7 @@ struct LayerPropertiesView: View {
                         if !name.isEmpty { layer.name = name }
                         layer.color = layerColor
                         layer.isVisible = layerIsVisible
+                        layer.rasterOpacity = rasterOpacity
                         dismiss()
                     }
                 }
