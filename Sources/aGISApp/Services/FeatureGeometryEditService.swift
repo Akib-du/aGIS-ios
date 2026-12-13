@@ -61,27 +61,16 @@ enum FeatureGeometryEditService {
         guard oneBasedIndex <= count else { return nil }
 
         var cursor = 0
-        geometry.coordinates = moveCoordinate(
-            geometry.coordinates,
+        let movedGeometry = movingVertex(
+            in: geometry,
             cursor: &cursor,
             target: oneBasedIndex,
             eastMeters: eastMeters,
             northMeters: northMeters
         )
-        geometry.geometries = geometry.geometries?.map { child in
-            var childGeometry = child
-            childGeometry.coordinates = moveCoordinate(
-                childGeometry.coordinates,
-                cursor: &cursor,
-                target: oneBasedIndex,
-                eastMeters: eastMeters,
-                northMeters: northMeters
-            )
-            return childGeometry
-        }
 
         var result = feature
-        result.geometry = geometry
+        result.geometry = movedGeometry
         return result
     }
 
@@ -179,6 +168,33 @@ enum FeatureGeometryEditService {
               positions.count >= 4,
               positions.first == positions.last else { return false }
         return positions.allSatisfy { coordinateCount($0) == 1 }
+    }
+
+    private static func movingVertex(
+        in geometry: GeoJSONGeometry,
+        cursor: inout Int,
+        target: Int,
+        eastMeters: Double,
+        northMeters: Double
+    ) -> GeoJSONGeometry {
+        var result = geometry
+        result.coordinates = moveCoordinate(
+            geometry.coordinates,
+            cursor: &cursor,
+            target: target,
+            eastMeters: eastMeters,
+            northMeters: northMeters
+        )
+        result.geometries = geometry.geometries?.map { child in
+            movingVertex(
+                in: child,
+                cursor: &cursor,
+                target: target,
+                eastMeters: eastMeters,
+                northMeters: northMeters
+            )
+        }
+        return result
     }
 
     private static func moveCoordinate(
