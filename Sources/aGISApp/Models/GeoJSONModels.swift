@@ -2,7 +2,7 @@ import Foundation
 import CoreLocation
 
 /// JSON value that preserves arbitrary GeoJSON feature properties.
-enum JSONValue: Codable, Hashable {
+enum JSONValue: Codable, Hashable, Sendable {
     case string(String)
     case number(Double)
     case bool(Bool)
@@ -53,7 +53,7 @@ enum JSONValue: Codable, Hashable {
     }
 }
 
-struct GeoJSONGeometry: Codable, Hashable {
+struct GeoJSONGeometry: Codable, Hashable, Sendable {
     var type: String
     var coordinates: JSONValue?
     var geometries: [GeoJSONGeometry]?
@@ -128,7 +128,7 @@ struct GeoJSONGeometry: Codable, Hashable {
     }
 }
 
-struct GeoJSONFeature: Codable, Identifiable, Hashable {
+struct GeoJSONFeature: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var type: String
     var geometry: GeoJSONGeometry?
@@ -178,7 +178,7 @@ struct GeoJSONFeature: Codable, Identifiable, Hashable {
     }
 }
 
-struct GeoJSONFeatureCollection: Codable {
+struct GeoJSONFeatureCollection: Codable, Sendable {
     var type: String = "FeatureCollection"
     var features: [GeoJSONFeature]
 }

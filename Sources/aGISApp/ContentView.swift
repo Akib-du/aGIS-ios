@@ -46,6 +46,7 @@ struct ContentView: View {
     @State private var currentMapZoom = 6.0
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
+    @State private var showBufferTool = false
     @State private var pendingGeoPackage: PendingGeoPackage?
     @State private var rasterPreviewLayerID: UUID?
     @State private var showRasterPreview = false
@@ -176,6 +177,9 @@ struct ContentView: View {
             } else {
                 ContentUnavailableView("Layer unavailable", systemImage: "tablecells")
             }
+        }
+        .sheet(isPresented: $showBufferTool) {
+            VectorBufferToolView(layers: $layers, activeLayerID: $selectedLayerID)
         }
         .sheet(item: $pendingGeoPackage) { package in
             NavigationStack {
@@ -462,7 +466,9 @@ struct ContentView: View {
                 ForEach(tabs, id: \.self) { tab in
                     Button {
                         selectedTab = tab
-                        if tab != "Map" {
+                        if tab == "Analysis" {
+                            showBufferTool = true
+                        } else if tab != "Map" {
                             alertMessage = "\(tab) workspace is being connected to the GIS engine."
                         }
                     } label: {
