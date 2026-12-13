@@ -136,7 +136,7 @@ struct RasterAnalysisToolView: View {
     }
 
     private var validParameters: Bool {
-        if selectedMode == "Terrain" { return true }
+        if mode == "Terrain" { return true }
         let bandValues = [Int(redBand), Int(greenBand), Int(nirBand), Int(swirBand)]
         guard bandValues.allSatisfy({ ($0 ?? 0) > 0 }) else { return false }
         return index != .savi || (Double(soilAdjustment).map { $0 >= 0 && $0 <= 1 } ?? false)
@@ -176,7 +176,7 @@ struct RasterAnalysisToolView: View {
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    if mode == "Terrain" {
+                    if selectedMode == "Terrain" {
                         try RasterAnalysisService.terrain(
                             sourceURL: sourceURL,
                             outputURL: outputURL,
