@@ -40,7 +40,22 @@ enum RasterTerrainOperation: String, CaseIterable, Identifiable {
     case slope = "Slope"
     case aspect = "Aspect"
     case hillshade = "Hillshade"
+    case tri = "Terrain Ruggedness Index (TRI)"
+    case tpi = "Topographic Position Index (TPI)"
+    case roughness = "Roughness"
+
     var id: String { rawValue }
+
+    var gdalMode: String {
+        switch self {
+        case .slope: return "slope"
+        case .aspect: return "aspect"
+        case .hillshade: return "hillshade"
+        case .tri: return "TRI"
+        case .tpi: return "TPI"
+        case .roughness: return "roughness"
+        }
+    }
 }
 
 enum RasterAnalysisError: LocalizedError {
@@ -490,7 +505,7 @@ enum RasterAnalysisService {
         var usageError: Int32 = 0
         let outputPath = outputURL.path
         let result = outputPath.withCString { destination in
-            operation.rawValue.lowercased().withCString { processing in
+            operation.gdalMode.withCString { processing in
                 GDALDEMProcessing(destination, nil, source, processing, options, &usageError)
             }
         }
