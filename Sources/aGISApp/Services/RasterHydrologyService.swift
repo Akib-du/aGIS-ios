@@ -149,9 +149,9 @@ enum RasterHydrologyService {
             }
 
             var outputValues = [Float](repeating: outputNoData, count: count)
-            for index in 0..<count {
-                let slopeDegrees = slopeValues[index]
-                let accumulation = accumulationValues[index]
+            for cellIndex in 0..<count {
+                let slopeDegrees = slopeValues[cellIndex]
+                let accumulation = accumulationValues[cellIndex]
                 guard slopeDegrees.isFinite,
                       accumulation.isFinite,
                       hasSlopeNoData == 0 || slopeDegrees != slopeNoData,
@@ -167,7 +167,7 @@ enum RasterHydrologyService {
                     ? log(specificCatchmentArea / tangent)
                     : specificCatchmentArea * tangent
                 guard value.isFinite, abs(value) <= Double(Float.greatestFiniteMagnitude) else { continue }
-                outputValues[index] = Float(value)
+                outputValues[cellIndex] = Float(value)
                 validCells += 1
             }
 
