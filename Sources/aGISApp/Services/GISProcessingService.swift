@@ -147,7 +147,8 @@ enum GISProcessingService {
             if let multiPolygon = inputGeometry as? GISTools.MultiPolygon {
                 geometry = multiPolygon
             } else if let polygon = inputGeometry as? GISTools.Polygon {
-                geometry = GISTools.MultiPolygon([polygon])
+                guard let singlePolygon = GISTools.MultiPolygon([polygon]) else { return nil }
+                geometry = singlePolygon
             } else {
                 return nil
             }
