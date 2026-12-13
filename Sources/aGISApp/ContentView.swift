@@ -10,6 +10,13 @@ private struct PendingGeoPackage: Identifiable {
     let tables: [String]
 }
 
+private struct PendingFileGeodatabase: Identifiable {
+    let id = UUID()
+    let url: URL
+    let displayName: String
+    let layers: [String]
+}
+
 private enum GISBasemap: String, CaseIterable, Identifiable {
     case standard = "Road"
     case imagery = "Satellite"
@@ -39,6 +46,9 @@ struct ContentView: View {
     @State private var isExportingKML = false
     @State private var kmlExportData = Data()
     @State private var kmlExportFilename = "Layer.kml"
+    @State private var isExportingKMZ = false
+    @State private var kmzExportData = Data()
+    @State private var kmzExportFilename = "Layer.kmz"
     @State private var attributeLayerID: UUID?
     @State private var showAttributeTable = false
     @State private var selectedBasemap: GISBasemap = .standard
@@ -49,6 +59,7 @@ struct ContentView: View {
     @State private var showBufferTool = false
     @State private var showGeoprocessing = false
     @State private var pendingGeoPackage: PendingGeoPackage?
+    @State private var pendingFileGeodatabase: PendingFileGeodatabase?
     @State private var rasterPreviewLayerID: UUID?
     @State private var showRasterPreview = false
     @State private var digitizingGeometryType: String?
@@ -118,6 +129,12 @@ struct ContentView: View {
                                 Label("Export selected as KML", systemImage: "map")
                             }
                             .disabled(selectedLayer?.features.isEmpty != false)
+                            Button {
+                                prepareKMZExport()
+                            } label: {
+                                Label("Export selected as KMZ", systemImage: "archivebox")
+                            }
+                            .disabled(selectedLayer?.features.isEmpty != false)
                             Divider()
                             Menu("Create vector layer") {
                                 Button("Point layer") { startDigitizing("Point") }
@@ -171,6 +188,13 @@ struct ContentView: View {
             defaultFilename: kmlExportFilename,
             onCompletion: handleKMLSave
         )
+        .fileExporter(
+            isPresented: $isExportingKMZ,
+            document: KMZFileDocument(data: kmzExportData),
+            contentType: .zip,
+            defaultFilename: kmzExportFilename,
+            onCompletion: handleKMZSave
+        )
         .sheet(isPresented: $showAttributeTable) {
             if let layerID = attributeLayerID,
                let index = layers.firstIndex(where: { $0.id == layerID }) {
@@ -210,6 +234,34 @@ struct ContentView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Done") { pendingGeoPackage = nil }
+                    }
+                }
+            }
+        }
+        .sheet(item: $pendingFileGeodatabase) { geodatabase in
+            NavigationStack {
+                List {
+                    Section {
+                        Text(geodatabase.displayName).font(.headline)
+                        Text("Choose a feature class to load as a vector layer.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Section("Feature classes") {
+                        ForEach(geodatabase.layers, id: \.self) { layerName in
+                            Button {
+                                importFileGeodatabaseLayer(layerName, from: geodatabase)
+                            } label: {
+                                Label(layerName, systemImage: "tablecells")
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("File Geodatabase")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { pendingFileGeodatabase = nil }
                     }
                 }
             }
@@ -609,6 +661,29 @@ struct ContentView: View {
                 let ext = sourceURL.pathExtension.lowercased()
                 let sourceStem = sourceURL.deletingPathExtension().lastPathComponent.lowercased()
                 let parentPath = sourceURL.deletingLastPathComponent().standardizedFileURL.path
+                let isFileGeodatabase = ext == "gdb"
+                    || (sourceURL.hasDirectoryPath && sourceURL.lastPathComponent.lowercased().hasSuffix(".gdb"))
+                if isFileGeodatabase {
+                    let hasAccess = sourceURL.startAccessingSecurityScopedResource()
+                    defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+                    let destination = importFolder.appendingPathComponent(
+                        "FileGDB_\(UUID().uuidString.prefix(8))_\(sourceURL.lastPathComponent)",
+                        isDirectory: true
+                    )
+                    do {
+                        try fileManager.copyItem(at: sourceURL, to: destination)
+                        let featureClasses = try GISVectorIOService.fileGDBLayers(in: destination)
+                        pendingFileGeodatabase = PendingFileGeodatabase(
+                            url: destination,
+                            displayName: sourceURL.lastPathComponent,
+                            layers: featureClasses
+                        )
+                        importedCount += 1
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
+                    continue
+                }
 
                 // A Shapefile is a multi-file dataset. Select its matching sidecars
                 // (SHP/DBF and optional SHX/PRJ/CPG) together in the Files picker.
@@ -704,6 +779,13 @@ struct ContentView: View {
                     } catch {
                         failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
                     }
+                } else if ext == "kmz" {
+                    do {
+                        features = try KMZService.decode(from: destination)
+                        parsedVectorFileCount += 1
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
                 } else if ext == "gpkg" {
                     do {
                         let tables = try await GISVectorIOService.geopackageFeatureTables(in: destination)
@@ -779,6 +861,25 @@ struct ContentView: View {
             }
         } catch {
             alertMessage = "Import failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func importFileGeodatabaseLayer(_ layerName: String, from geodatabase: PendingFileGeodatabase) {
+        do {
+            let features = try GISVectorIOService.readFileGDBLayer(from: geodatabase.url, layerName: layerName)
+            let layer = MapLayer(
+                name: "\(geodatabase.displayName) • \(layerName)",
+                kind: .vector,
+                color: color(for: .vector),
+                sourceURL: geodatabase.url,
+                features: features,
+                crs: "EPSG:4326"
+            )
+            layers.insert(layer, at: 0)
+            selectedLayerID = layer.id
+            zoomToLayer(layer)
+        } catch {
+            alertMessage = "Could not read File Geodatabase layer '\(layerName)': \(error.localizedDescription)"
         }
     }
 
@@ -895,9 +996,27 @@ struct ContentView: View {
     private func handleKMLSave(_ result: Result<URL, Error>) {
         switch result {
         case .success(let url):
-            alertMessage = "KML exported: \(url.lastPathComponent). KML export currently includes Point and LineString features."
+            alertMessage = "KML exported: \(url.lastPathComponent)."
         case .failure(let error):
             alertMessage = "KML export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func prepareKMZExport() {
+        guard let layer = selectedLayer else { return }
+        do {
+            kmzExportData = try KMZService.encode(layer.features)
+            kmzExportFilename = "\(layer.name.replacingOccurrences(of: " ", with: "_")).kmz"
+            isExportingKMZ = true
+        } catch {
+            alertMessage = "KMZ export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleKMZSave(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url): alertMessage = "KMZ exported: \(url.lastPathComponent)"
+        case .failure(let error): alertMessage = "KMZ export failed: \(error.localizedDescription)"
         }
     }
 

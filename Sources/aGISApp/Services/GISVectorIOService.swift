@@ -2,10 +2,14 @@ import Foundation
 import GISTools
 import GISToolsShapefile
 import GISToolsGeoPackage
+import CGDAL
 
 enum GISVectorIOError: LocalizedError {
     case serializationFailed
     case noFeatureTables
+    case datasetOpenFailed
+    case noVectorLayers
+    case layerNotFound(String)
 
     var errorDescription: String? {
         switch self {
@@ -13,6 +17,12 @@ enum GISVectorIOError: LocalizedError {
             return "The GIS library could not serialize the selected vector dataset."
         case .noFeatureTables:
             return "This GeoPackage has no vector feature tables. Raster tile tables are not yet rendered."
+        case .datasetOpenFailed:
+            return "GDAL could not open the selected File Geodatabase. Check that the .gdb directory is complete and supported."
+        case .noVectorLayers:
+            return "No vector feature classes were found in the selected dataset."
+        case .layerNotFound(let name):
+            return "The vector layer '\(name)' was not found in this dataset."
         }
     }
 }
@@ -47,6 +57,48 @@ enum GISVectorIOService {
     ) throws -> [GeoJSONFeature] {
         let collection = try GeoPackageCoder.read(from: url, table: table)
         return try decodeWGS84(collection)
+    }
+
+
+    static func fileGDBLayers(in url: URL) throws -> [String] {
+        let flags = UInt32(GDAL_OF_VECTOR | GDAL_OF_READONLY)
+        guard let dataset = url.path.withCString({ GDALOpenEx($0, flags, nil, nil, nil) }) else {
+            throw GISVectorIOError.datasetOpenFailed
+        }
+        defer { GDALClose(dataset) }
+        let count = Int(GDALDatasetGetLayerCount(dataset))
+        let names = (0..<count).compactMap { index -> String? in
+            guard let layer = GDALDatasetGetLayer(dataset, Int32(index)),
+                  let name = OGR_L_GetName(layer) else { return nil }
+            return String(cString: name)
+        }
+        guard !names.isEmpty else { throw GISVectorIOError.noVectorLayers }
+        return names
+    }
+
+    static func readFileGDBLayer(from url: URL, layerName: String) throws -> [GeoJSONFeature] {
+        let flags = UInt32(GDAL_OF_VECTOR | GDAL_OF_READONLY)
+        guard let dataset = url.path.withCString({ GDALOpenEx($0, flags, nil, nil, nil) }) else {
+            throw GISVectorIOError.datasetOpenFailed
+        }
+        defer { GDALClose(dataset) }
+        guard let layer = layerName.withCString({ GDALDatasetGetLayerByName(dataset, $0) }) else {
+            throw GISVectorIOError.layerNotFound(layerName)
+        }
+        OGR_L_ResetReading(layer)
+        var output: [GeoJSONFeature] = []
+        while let feature = OGR_L_GetNextFeature(layer) {
+            defer { OGR_F_Destroy(feature) }
+            guard let rawJSON = OGR_F_ExportToJson(feature) else { continue }
+            let json = String(cString: rawJSON)
+            CPLFree(UnsafeMutableRawPointer(mutating: rawJSON))
+            guard let data = json.data(using: .utf8) else { continue }
+            if let parsed = try? GeoJSONService.decode(data) {
+                output.append(contentsOf: parsed.features)
+            }
+        }
+        guard !output.isEmpty else { throw GISVectorIOError.noVectorLayers }
+        return output
     }
 
     private static func decodeWGS84(

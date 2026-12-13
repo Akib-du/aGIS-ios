@@ -24,6 +24,9 @@ packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     from: 0.9.21
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    from: 0.9.21
 targets:
   aGIS:
     type: application
@@ -41,6 +44,8 @@ targets:
         product: GDALKit
       - package: GDALKit
         product: CGDAL
+      - package: ZIPFoundation
+        product: ZIPFoundation
       - package: ZIPFoundation
         product: ZIPFoundation
     settings:
