@@ -6,7 +6,11 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 
 - [x] Native MapKit map workspace.
 - [x] Contents panel: layer visibility, selection, reorder and remove.
-- [ ] Basemap selector: OpenStreetMap, satellite and no-basemap modes with attribution.
+- [x] Layer properties: rename, display colour, visibility and dataset metadata.
+- [x] Zoom to loaded vector layer.
+- [x] Native basemap selector: Road, Satellite and Hybrid.
+- [x] Map center coordinate readout, zoom-scale tracking and user-location map control.
+- [ ] OpenStreetMap/Esri-specific basemap services with attribution and no-basemap mode.
 - [ ] Map coordinate readout, scale/zoom controls and map properties.
 - [ ] Current-location permission flow and placemark creation.
 - [ ] Landscape iPad workspace with resizable Contents and Geoprocessing panels.
@@ -18,7 +22,9 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 - [x] GeoJSON Feature and FeatureCollection reader.
 - [x] GeoJSON Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon and GeometryCollection drawing.
 - [x] GeoJSON export for the selected vector layer.
-- [ ] KML/KMZ import and export.
+- [x] KML Point/LineString import and export.
+- [x] Basic KML Point and LineString import/export.
+- [ ] KMZ archive import and export, plus broader KML geometry coverage.
 - [ ] Shapefile import from ZIP with SHP/SHX/DBF/PRJ sidecars and Shapefile export.
 - [ ] GeoPackage layer discovery, read and write.
 - [ ] File Geodatabase folder import and feature-class discovery.
@@ -32,13 +38,15 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 - [x] Persist vector layer names, order, visibility, geometry, attributes and CRS label in project.
 - [x] Attribute table display and attribute-value editing for loaded GeoJSON.
 - [ ] Persist referenced source data and raster layers in portable projects.
-- [ ] Add/delete fields, sort/filter records and select features from table.
+- [x] Add fields, search records and delete individual features in the attribute table.
+- [ ] Sort/filter records with multiple expressions and persistent table selection.
 - [ ] Undo/redo history and autosave/recovery.
 
 ## Digitizing and editing
 
-- [ ] Create Point, LineString, Polygon and MultiPoint layers.
-- [ ] Digitize features by tapping the map; finish, undo and cancel sketches.
+- [x] Create Point, LineString and Polygon layers.
+- [x] Digitize Point features by tapping and LineString/Polygon vertices with Finish/Stop controls.
+- [ ] Sketch undo/redo, multipart digitizing, and snapping.
 - [ ] Select a feature from the map and edit its attributes.
 - [ ] Move/scale features and edit vertices.
 - [ ] Geometry validation, snapping and topology tools.
