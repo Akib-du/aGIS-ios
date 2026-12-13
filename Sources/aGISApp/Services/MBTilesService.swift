@@ -96,7 +96,7 @@ enum MBTilesService {
                   let valuePointer = agis_sqlite3_column_text(statement, 1) else { continue }
             let key = String(decoding: UnsafeBufferPointer(
                 start: keyPointer,
-                count: Int(agis_agis_sqlite3_column_bytes(statement, 0))
+                count: Int(agis_sqlite3_column_bytes(statement, 0))
             ), as: UTF8.self)
             let value = String(decoding: UnsafeBufferPointer(
                 start: valuePointer,
