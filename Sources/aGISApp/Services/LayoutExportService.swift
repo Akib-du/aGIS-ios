@@ -198,7 +198,7 @@ enum LayoutExportService {
         guard value.isFinite, value > 0 else { return 1000 }
         let power = pow(10, floor(log10(value)))
         let fraction = value / power
-        let nice = fraction >= 5 ? 5 : (fraction >= 2 ? 2 : 1)
+        let nice = fraction >= 5 ? 5.0 : (fraction >= 2 ? 2.0 : 1.0)
         return nice * power
     }
 }

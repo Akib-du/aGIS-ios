@@ -136,7 +136,7 @@ struct RasterAnalysisToolView: View {
     }
 
     private var validParameters: Bool {
-        if mode == "Terrain" { return true }
+        if selectedMode == "Terrain" { return true }
         let bandValues = [Int(redBand), Int(greenBand), Int(nirBand), Int(swirBand)]
         guard bandValues.allSatisfy({ ($0 ?? 0) > 0 }) else { return false }
         return index != .savi || (Double(soilAdjustment).map { $0 >= 0 && $0 <= 1 } ?? false)
@@ -170,6 +170,7 @@ struct RasterAnalysisToolView: View {
             Int(swirBand) ?? 1
         )
         let soil = Double(soilAdjustment) ?? 0.5
+        let selectedMode = mode
         isProcessing = true
 
         Task {
