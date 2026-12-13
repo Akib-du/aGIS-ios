@@ -89,13 +89,39 @@ enum GISVectorIOService {
         var output: [GeoJSONFeature] = []
         while let feature = OGR_L_GetNextFeature(layer) {
             defer { OGR_F_Destroy(feature) }
-            guard let rawJSON = OGR_F_ExportToJson(feature) else { continue }
-            let json = String(cString: rawJSON)
-            CPLFree(UnsafeMutableRawPointer(mutating: rawJSON))
-            guard let data = json.data(using: .utf8) else { continue }
-            if let parsed = try? GeoJSONService.decode(data) {
-                output.append(contentsOf: parsed.features)
+            guard let geometry = OGR_F_GetGeometryRef(feature),
+                  let rawJSON = OGR_G_ExportToJson(geometry) else { continue }
+            let geometryJSON = String(cString: rawJSON)
+            VSIFree(UnsafeMutableRawPointer(rawJSON))
+
+            guard let geometryData = geometryJSON.data(using: .utf8),
+                  let geometryObject = try? JSONSerialization.jsonObject(with: geometryData) else {
+                continue
             }
+
+            var properties: [String: String] = [:]
+            let fieldCount = Int(OGR_F_GetFieldCount(feature))
+            if fieldCount > 0 {
+                for fieldIndex in 0..<fieldCount {
+                    let index = Int32(fieldIndex)
+                    guard OGR_F_IsFieldSetAndNotNull(feature, index) != 0,
+                          let definition = OGR_F_GetFieldDefnRef(feature, index),
+                          let rawName = OGR_Fld_GetNameRef(definition),
+                          let rawValue = OGR_F_GetFieldAsString(feature, index) else {
+                        continue
+                    }
+                    properties[String(cString: rawName)] = String(cString: rawValue)
+                }
+            }
+
+            let featureJSON: [String: Any] = [
+                "type": "Feature",
+                "geometry": geometryObject,
+                "properties": properties
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: featureJSON),
+                  let parsed = try? GeoJSONService.decode(data) else { continue }
+            output.append(contentsOf: parsed.features)
         }
         guard !output.isEmpty else { throw GISVectorIOError.noVectorLayers }
         return output
