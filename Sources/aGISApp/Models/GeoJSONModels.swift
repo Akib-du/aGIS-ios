@@ -38,6 +38,19 @@ enum JSONValue: Codable, Hashable {
     var arrayValue: [JSONValue]? { if case .array(let value) = self { return value }; return nil }
     var numberValue: Double? { if case .number(let value) = self { return value }; return nil }
     var stringValue: String? { if case .string(let value) = self { return value }; return nil }
+
+    var displayString: String {
+        switch self {
+        case .string(let value): return value
+        case .number(let value): return String(value)
+        case .bool(let value): return value ? "true" : "false"
+        case .object, .array:
+            guard let data = try? JSONEncoder().encode(self),
+                  let text = String(data: data, encoding: .utf8) else { return "" }
+            return text
+        case .null: return ""
+        }
+    }
 }
 
 struct GeoJSONGeometry: Codable, Hashable {
@@ -46,6 +59,9 @@ struct GeoJSONGeometry: Codable, Hashable {
     var geometries: [GeoJSONGeometry]?
 
     var pointCoordinates: [CLLocationCoordinate2D] {
+        if type == "GeometryCollection" {
+            return geometries?.flatMap { $0.pointCoordinates } ?? []
+        }
         guard let coordinates else { return [] }
         switch type {
         case "Point":
@@ -58,6 +74,9 @@ struct GeoJSONGeometry: Codable, Hashable {
     }
 
     var lineCoordinateGroups: [[CLLocationCoordinate2D]] {
+        if type == "GeometryCollection" {
+            return geometries?.flatMap { $0.lineCoordinateGroups } ?? []
+        }
         guard let coordinates else { return [] }
         switch type {
         case "LineString":
@@ -74,6 +93,9 @@ struct GeoJSONGeometry: Codable, Hashable {
     }
 
     var polygonCoordinateGroups: [[CLLocationCoordinate2D]] {
+        if type == "GeometryCollection" {
+            return geometries?.flatMap { $0.polygonCoordinateGroups } ?? []
+        }
         guard let coordinates else { return [] }
         switch type {
         case "Polygon":
@@ -86,8 +108,6 @@ struct GeoJSONGeometry: Codable, Hashable {
                 let ring = Self.positions(exterior)
                 return ring.count >= 3 ? ring : nil
             } ?? []
-        case "GeometryCollection":
-            return geometries?.flatMap { $0.polygonCoordinateGroups } ?? []
         default:
             return []
         }
@@ -122,10 +142,38 @@ struct GeoJSONFeature: Codable, Identifiable, Hashable {
         self.properties = properties
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, type, geometry, properties
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let stringID = try? container.decode(String.self, forKey: .id) {
+            id = stringID
+        } else if let integerID = try? container.decode(Int64.self, forKey: .id) {
+            id = String(integerID)
+        } else if let numericID = try? container.decode(Double.self, forKey: .id) {
+            id = String(numericID)
+        } else {
+            id = UUID().uuidString
+        }
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? "Feature"
+        geometry = try container.decodeIfPresent(GeoJSONGeometry.self, forKey: .geometry)
+        properties = try container.decodeIfPresent([String: JSONValue].self, forKey: .properties)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(type, forKey: .type)
+        try container.encodeIfPresent(geometry, forKey: .geometry)
+        try container.encodeIfPresent(properties, forKey: .properties)
+    }
+
     var displayName: String {
         properties?["name"]?.stringValue
             ?? properties?["Name"]?.stringValue
-            ?? properties?["id"]?.stringValue
+            ?? properties?["id"]?.displayString
             ?? "Feature"
     }
 }
@@ -138,13 +186,11 @@ struct GeoJSONFeatureCollection: Codable {
 enum GeoJSONError: LocalizedError {
     case unsupportedDocument
     case invalidFeatureCollection
-    case emptyGeometry
 
     var errorDescription: String? {
         switch self {
         case .unsupportedDocument: return "The selected JSON file is not a GeoJSON Feature or FeatureCollection."
         case .invalidFeatureCollection: return "The GeoJSON FeatureCollection is invalid."
-        case .emptyGeometry: return "The GeoJSON file contains no supported geometries."
         }
     }
 }
