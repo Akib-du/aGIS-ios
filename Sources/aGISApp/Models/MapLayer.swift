@@ -65,6 +65,7 @@ enum LayerKind: String, CaseIterable {
     static func from(fileExtension: String) -> LayerKind {
         switch fileExtension.lowercased() {
         case "tif", "tiff", "img", "vrt": return .raster
+        case "mbtiles": return .basemap
         case "shp", "gpkg", "geojson", "json", "kml", "kmz", "gpx", "zip": return .vector
         default: return .unknown
         }
