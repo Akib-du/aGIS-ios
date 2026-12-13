@@ -3,9 +3,12 @@ import GISTools
 import GISToolsShapefile
 import GISToolsGeoPackage
 import CGDAL
+import ZIPFoundation
 
 enum GISVectorIOError: LocalizedError {
     case serializationFailed
+    case emptyLayer
+    case invalidOutputName
     case noFeatureTables
     case datasetOpenFailed
     case noVectorLayers
@@ -15,6 +18,10 @@ enum GISVectorIOError: LocalizedError {
         switch self {
         case .serializationFailed:
             return "The GIS library could not serialize the selected vector dataset."
+        case .emptyLayer:
+            return "There are no vector features to export."
+        case .invalidOutputName:
+            return "The selected layer name could not be converted into a valid output filename."
         case .noFeatureTables:
             return "This GeoPackage has no vector feature tables. Raster tile tables are not yet rendered."
         case .datasetOpenFailed:
@@ -125,6 +132,76 @@ enum GISVectorIOService {
         }
         guard !output.isEmpty else { throw GISVectorIOError.noVectorLayers }
         return output
+    }
+
+
+    static func shapefileArchive(features: [GeoJSONFeature], layerName: String) throws -> Data {
+        guard !features.isEmpty else { throw GISVectorIOError.emptyLayer }
+        let safeName = safeDatasetName(layerName)
+        guard !safeName.isEmpty else { throw GISVectorIOError.invalidOutputName }
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aGIS_SHP_\(UUID().uuidString)", isDirectory: true)
+        let outputFolder = folder.appendingPathComponent(safeName, isDirectory: true)
+        let archiveURL = folder.appendingPathComponent("\(safeName).zip")
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        let collection = try makeWGS84Collection(features)
+        let baseURL = outputFolder.appendingPathComponent(safeName, isDirectory: false)
+        try ShapefileCoder.write(collection, to: baseURL)
+
+        let archive = try Archive(url: archiveURL, accessMode: .create)
+        let components = ["shp", "shx", "dbf", "prj", "cpg"]
+        for ext in components {
+            let fileURL = baseURL.appendingPathExtension(ext)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+            try archive.addEntry(with: "\(safeName).\(ext)", fileURL: fileURL)
+        }
+        return try Data(contentsOf: archiveURL)
+    }
+
+    static func geoPackageData(
+        features: [GeoJSONFeature],
+        layerName: String
+    ) throws -> Data {
+        guard !features.isEmpty else { throw GISVectorIOError.emptyLayer }
+        let safeName = safeDatasetName(layerName)
+        guard !safeName.isEmpty else { throw GISVectorIOError.invalidOutputName }
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aGIS_GPKG_\(UUID().uuidString)", isDirectory: true)
+        let outputURL = folder.appendingPathComponent("\(safeName).gpkg")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let collection = try makeWGS84Collection(features)
+        try GeoPackageCoder.write(
+            collection,
+            to: outputURL,
+            table: safeName,
+            createSpatialIndex: true
+        )
+        return try Data(contentsOf: outputURL)
+    }
+
+    private static func makeWGS84Collection(_ features: [GeoJSONFeature]) throws -> GISTools.FeatureCollection {
+        let data = try GeoJSONService.encode(features)
+        guard let collection = GISTools.FeatureCollection(jsonData: data) else {
+            throw GISVectorIOError.serializationFailed
+        }
+        return collection.projected(to: .epsg4326)
+    }
+
+    private static func safeDatasetName(_ name: String) -> String {
+        let scalars = name.unicodeScalars.map { scalar -> Character in
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-"
+                ? Character(scalar)
+                : "_"
+        }
+        let cleaned = String(scalars)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "._-"))
+        return cleaned.isEmpty ? "aGIS_Layer" : String(cleaned.prefix(48))
     }
 
     private static func decodeWGS84(
