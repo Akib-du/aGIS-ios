@@ -90,6 +90,8 @@ struct ContentView: View {
     @State private var isSnappingEnabled = true
     @State private var pendingGeoPackage: PendingGeoPackage?
     @State private var pendingFileGeodatabase: PendingFileGeodatabase?
+    @State private var offlineBasemapLayerID: UUID?
+    @State private var showOfflineBasemap = false
     @State private var rasterPreviewLayerID: UUID?
     @State private var showRasterPreview = false
     @State private var digitizingGeometryType: String?
@@ -384,6 +386,14 @@ struct ContentView: View {
                 ContentUnavailableView("Raster unavailable", systemImage: "photo")
             }
         }
+        .sheet(isPresented: $showOfflineBasemap) {
+            if let layerID = offlineBasemapLayerID,
+               let url = layers.first(where: { $0.id == layerID })?.sourceURL {
+                OfflineMBTilesMapView(layerName: layers.first(where: { $0.id == layerID })?.name ?? "Offline map", url: url)
+            } else {
+                ContentUnavailableView("Offline basemap unavailable", systemImage: "map")
+            }
+        }
         .alert("aGIS", isPresented: Binding(
             get: { alertMessage != nil },
             set: { if !$0 { alertMessage = nil } }
@@ -538,6 +548,14 @@ struct ContentView: View {
                         Label("Preview raster", systemImage: "photo")
                     }
                 }
+                if layer.kind == .basemap, layer.sourceURL?.pathExtension.lowercased() == "mbtiles" {
+                    Button {
+                        offlineBasemapLayerID = layer.id
+                        showOfflineBasemap = true
+                    } label: {
+                        Label("Open offline map", systemImage: "map")
+                    }
+                }
                 Button(role: .destructive) {
                     removeLayer(layer)
                 } label: {
@@ -559,6 +577,9 @@ struct ContentView: View {
         }
         if layer.kind == .raster, layer.raster != nil {
             return "Raster • GDAL loaded • EPSG:3857 cache"
+        }
+        if layer.kind == .basemap {
+            return "Offline MBTiles • local tile database"
         }
         return layer.sourceURL == nil ? layer.kind.rawValue : "\(layer.kind.rawValue) • local file"
     }
