@@ -1,57 +1,47 @@
 # aGIS for iOS
 
-Native iPhone and iPad GIS application intended to reach feature parity with the Android aGIS project in Akib-du/agis.
+Native iPhone and iPad GIS application being developed toward feature parity with the Android aGIS project in Akib-du/agis.
 
-## Current implementation status
+## Implemented in the current source
 
-This repository is an actively developed native SwiftUI application. The current working baseline includes:
+- **Map workspace:** native MapKit canvas, road/satellite/hybrid map styles, map coordinate and zoom readout, compass, scale, pitch and user-location controls.
+- **Layers:** Contents panel, visibility, reorder, remove, properties, layer colour, raster opacity and zoom-to-layer.
+- **Bookmarks:** add a placemark at the current map center, show it on the map, zoom to it, delete it, and save/restore it with the project.
+- **Vector data:** GeoJSON, KML (Point/MultiPoint/LineString/MultiLineString/Polygon/MultiPolygon), KMZ, Shapefile sidecar bundles, Shapefile ZIP bundles, GeoPackage feature tables and File Geodatabase feature classes.
+- **Vector export:** GeoJSON, KML, KMZ, Shapefile ZIP and GeoPackage.
+- **Raster data:** GDALKit/PROJ GeoTIFF load and reprojection, raster image overlay on the map, raster preview and opacity styling.
+- **Offline maps:** local MBTiles inspection and tile display using a native MapKit tile overlay.
+- **Projects:** portable .agis ZIP bundles with embedded vector/raster source datasets, raster caches, layer order/visibility/styling, map view state and placemarks. Older JSON project documents are still read.
+- **Attribute table:** search, ascending/descending sort by feature name or field, add fields, typed attribute editing, delete a field and delete a feature.
+- **Digitizing/editing:** create Point/LineString/Polygon layers, sketch vertices, undo the last sketch vertex, snapping, move a feature, move an individual vertex, validate geometry and delete features. Undo/redo is kept in the editing session.
+- **Vector geoprocessing:** Buffer, Clip by extent, Merge, Dissolve, Intersection, Difference, Union and Convex Hull.
+- **Raster analysis:** NDVI, NDBI, SAVI, NDWI, MNDWI, two-band arithmetic, equal-interval reclassification (2–32 classes), Slope, Aspect and Hillshade.
+- **Layout:** export a map layout as PNG or PDF with map frame, legend, north arrow, scale bar and title.
+- **Build:** GitHub Actions builds the iOS Simulator application and a generic iOS device target on macOS.
 
-- iOS/iPadOS map workspace using MapKit.
-- Contents panel with layer visibility, selection, reorder and removal.
-- Local import staging in the app's Documents directory.
-- GeoJSON Feature and FeatureCollection import, including arbitrary feature properties.
-- Map drawing for Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon and GeometryCollection components supported by the current renderer.
-- Editable attribute table with search, new fields and per-feature deletion.
-- GeoJSON export for the selected vector layer.
-- Versioned .agis JSON project save/open for loaded vector features, layer state and map view.
-- Basic KML Point/LineString import and export.
-- MapKit Road/Satellite/Hybrid styles, coordinate readout and location control.
-- Point, LineString and Polygon digitizing.
-- Layer properties, display colour and Zoom to Layer.
-- Shapefile reading from a selected SHP plus its DBF/SHX/PRJ/CPG sidecars.
-- GeoPackage feature-table discovery and vector feature loading.
-- GDALKit-backed GeoTIFF loading, EPSG:3857 cache creation and a separate raster preview.
-- Metric vector Buffer processing with optional dissolve, using GISTools.
-- GitHub Actions builds for arm64 iOS Simulator and generic iOS device targets.
+## Important limitations
 
-**Important:** This is still an early GIS application, not complete Android aGIS parity. Shapefile sidecar bundles and GeoPackage vector tables can be decoded. GeoTIFF files are loaded by GDALKit/PROJ and can be inspected in a separate raster-preview screen, but they are not yet overlaid on the main map canvas. KML is currently limited to Point and LineString placemarks; KMZ and File Geodatabase are not yet supported. Vector Buffer is implemented; other vector analyses, raster calculator and remote-sensing indices, DEM terrain tools, full geometry editing/snapping, layout export, offline basemap downloads and Python processing remain unfinished. See ROADMAP.md for the complete status.
+This is an actively developed GIS application, not yet a complete replacement for Android aGIS. The repository has native modules and CI build validation, but real datasets still need end-to-end runtime testing on iPhone/iPad. Vector edits are held in the aGIS project layer and exported as a new dataset; the original Shapefile/GeoPackage/FileGDB is not overwritten in place.
 
-## Target feature set
+The raster pipeline currently provides a rendered image overlay and opacity control, but not a full multi-band renderer with user-selectable RGB bands, colour-ramp editor and NoData styling. Raster calculations include the listed indices and arithmetic, but LST/UHI/UTFVI, TWI/SPI, curvature, zonal statistics and several advanced terrain/spatial-statistics workflows remain outstanding. Python processing is not yet included. Custom OSM/Esri basemaps and offline region download are not yet integrated; MBTiles files supplied by the user can be opened as offline maps.
 
-The parity target is based on the functionality and documented limitations of the Android aGIS 1.5.0 source:
-
-- **Map:** map canvas, basemap selection, map properties, coordinate readout, zoom, location and placemarks.
-- **Vector data:** GeoJSON, KML/KMZ, GeoPackage, Shapefile bundles and File Geodatabase; layer discovery; attribute tables; export.
-- **Raster data:** GeoTIFF and GDAL-readable raster preview, band display, stretch and NoData transparency.
-- **Editing:** create vector layers, digitize points/lines/polygons, select and edit features and attributes, delete features and edit geometry.
-- **Projects:** portable versioned .agis project format with view state, layer state and data references.
-- **Analysis:** vector buffer, clip, merge, reprojection and format conversion; raster calculator, reproject, resample, raster-to-polygon and vector-to-raster.
-- **Layout:** map frame, legend, north arrow, scale bar, text and image export.
-- **Advanced engine:** offline-first data handling, GDAL/OGR, PROJ, GEOS, spatial database support and a Python processing environment where iOS packaging permits.
+The exact feature status is tracked in ROADMAP.md. An item marked complete indicates code is implemented; it does not imply that every dataset or edge case has been runtime-tested.
 
 ## Technology
 
-- Swift 5.9 and SwiftUI
-- MapKit for the native map workspace and currently rendered GeoJSON
-- XcodeGen project specification
+- Swift 5.9, SwiftUI and MapKit
+- GISTools and GISToolsShapefile for Swift-native vector geometry and Shapefile operations
+- GISToolsGeoPackage for GeoPackage vector tables
+- GDALKit Apple-platform XCFramework for GDAL/PROJ raster processing
+- ZIPFoundation for portable projects, KMZ and Shapefile ZIP archives
+- XcodeGen and GitHub Actions on macOS
 - iOS 17 deployment target
-- GitHub Actions on macOS to build the iOS Simulator application
 
-The app uses GISTools for Swift-native vector operations, Shapefile coding and GeoPackage feature tables, plus GDALKit's Apple-platform XCFramework for GDAL/PROJ raster processing. Android GDAL binaries from the companion repository cannot be linked into iOS. GeoPackage's SQLite system-library lookup is redirected to the selected Apple SDK by the build workflow.
+The Android GDAL binaries are not usable in an iOS app. iOS uses a separately packaged Apple-platform GDALKit XCFramework. GeoPackage's SQLite system-library lookup is directed to the selected Apple SDK in the build workflow.
 
 ## Build
 
-The GitHub Actions workflow builds the Simulator application on pushes to main, pull requests and manual workflow dispatch.
+The GitHub Actions workflow builds the arm64 iOS Simulator app and generic iOS device target on pushes to main, pull requests and manual dispatch.
 
 To build locally on macOS:
 
@@ -63,4 +53,4 @@ To build locally on macOS:
 
 ## Distribution
 
-The Actions artifact is an iOS Simulator .app; it is not an installable iPhone/iPad IPA. Physical-device installation and TestFlight/App Store distribution require an iOS device build, Apple signing credentials and the appropriate Apple Developer account setup.
+The Actions artifact is an iOS Simulator .app; it is not an installable iPhone/iPad IPA. A signed device archive, IPA, TestFlight or App Store distribution requires Apple signing credentials and the appropriate Apple Developer account setup.
