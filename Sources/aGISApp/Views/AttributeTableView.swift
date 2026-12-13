@@ -112,8 +112,8 @@ private struct FeatureAttributeEditor: View {
                     LabeledContent("Geometry", value: feature.geometry?.type ?? "Null")
                 }
                 Section("Attributes") {
-                    ForEach($attributes) { $attribute in
-                        TextField(attribute.key, text: $attribute.value, axis: .vertical)
+                    ForEach(attributes.indices, id: \.self) { index in
+                        TextField(attributes[index].key, text: $attributes[index].value, axis: .vertical)
                             .lineLimit(1...3)
                     }
                 }
