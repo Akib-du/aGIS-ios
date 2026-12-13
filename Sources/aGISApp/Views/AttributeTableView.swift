@@ -4,10 +4,31 @@ struct AttributeTableView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var layer: MapLayer
     @State private var editTarget: EditTarget?
+    @State private var searchText = ""
+    @State private var showingAddFieldAlert = false
+    @State private var newFieldName = ""
 
     private struct EditTarget: Identifiable {
         let index: Int
         let id: String
+    }
+
+    private var visibleFeatureIndices: [Int] {
+        let allIndices = Array(layer.features.indices)
+        guard !searchText.isEmpty else { return allIndices }
+        return allIndices.filter { index in
+            let feature = layer.features[index]
+            if feature.displayName.localizedCaseInsensitiveContains(searchText) {
+                return true
+            }
+            for (key, value) in feature.properties ?? [:] {
+                if key.localizedCaseInsensitiveContains(searchText)
+                    || value.displayString.localizedCaseInsensitiveContains(searchText) {
+                    return true
+                }
+            }
+            return false
+        }
     }
 
     var body: some View {
@@ -19,8 +40,8 @@ struct AttributeTableView: View {
                     LabeledContent("CRS", value: layer.crs)
                 }
 
-                Section("Records") {
-                    ForEach(layer.features.indices, id: \.self) { index in
+                Section("Records • \(visibleFeatureIndices.count)") {
+                    ForEach(visibleFeatureIndices, id: \.self) { index in
                         AttributeFeatureRow(
                             rowNumber: index + 1,
                             feature: layer.features[index],
@@ -28,9 +49,17 @@ struct AttributeTableView: View {
                                 editTarget = EditTarget(index: index, id: layer.features[index].id)
                             }
                         )
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                deleteFeature(at: index)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
                     }
                 }
             }
+            .searchable(text: $searchText, prompt: "Search feature and attributes")
             .overlay {
                 if layer.features.isEmpty {
                     ContentUnavailableView(
@@ -38,6 +67,8 @@ struct AttributeTableView: View {
                         systemImage: "tablecells",
                         description: Text("This layer has no parsed vector features.")
                     )
+                } else if visibleFeatureIndices.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
                 }
             }
             .navigationTitle("Attribute table")
@@ -46,6 +77,24 @@ struct AttributeTableView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingAddFieldAlert = true
+                    } label: {
+                        Label("Add field", systemImage: "plus")
+                    }
+                }
+            }
+            .alert("Add attribute field", isPresented: $showingAddFieldAlert) {
+                TextField("Field name", text: $newFieldName)
+                Button("Cancel", role: .cancel) {
+                    newFieldName = ""
+                }
+                Button("Add") {
+                    addAttributeField()
+                }
+            } message: {
+                Text("A new empty attribute will be added to every feature.")
             }
             .sheet(item: $editTarget) { target in
                 if layer.features.indices.contains(target.index) {
@@ -55,6 +104,22 @@ struct AttributeTableView: View {
                 }
             }
         }
+    }
+
+    private func addAttributeField() {
+        let fieldName = newFieldName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fieldName.isEmpty else { return }
+        for index in layer.features.indices {
+            var properties = layer.features[index].properties ?? [:]
+            properties[fieldName] = .null
+            layer.features[index].properties = properties
+        }
+        newFieldName = ""
+    }
+
+    private func deleteFeature(at index: Int) {
+        guard layer.features.indices.contains(index) else { return }
+        layer.features.remove(at: index)
     }
 }
 
