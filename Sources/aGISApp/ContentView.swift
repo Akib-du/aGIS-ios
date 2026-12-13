@@ -1,5 +1,6 @@
 import SwiftUI
 import MapKit
+import GDALKit
 import UniformTypeIdentifiers
 
 private struct PendingGeoPackage: Identifiable {
