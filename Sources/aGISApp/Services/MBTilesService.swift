@@ -1,5 +1,6 @@
 import Foundation
 import MapKit
+import SwiftUI
 
 @_silgen_name("sqlite3_open_v2")
 private func agis_sqlite3_open_v2(
@@ -80,7 +81,7 @@ enum MBTilesError: LocalizedError {
 enum MBTilesService {
     static func inspect(_ url: URL) throws -> MBTilesMetadata {
         let database = try openDatabase(url)
-        defer { agis_agis_sqlite3_close(database) }
+        defer { agis_sqlite3_close(database) }
 
         var metadata: [String: String] = [:]
         var statement: OpaquePointer?
@@ -88,7 +89,7 @@ enum MBTilesService {
               let statement else {
             throw MBTilesError.invalidSchema
         }
-        defer { agis_agis_sqlite3_finalize(statement) }
+        defer { agis_sqlite3_finalize(statement) }
 
         while agis_sqlite3_step(statement) == MBTilesSQLite.row {
             guard let keyPointer = agis_sqlite3_column_text(statement, 0),
