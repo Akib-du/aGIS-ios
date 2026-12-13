@@ -35,6 +35,8 @@ private enum GISBasemap: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @State private var layers: [MapLayer] = []
+    @State private var undoStack: [[MapLayer]] = []
+    @State private var redoStack: [[MapLayer]] = []
     @State private var selectedTab = "Map"
     @State private var selectedLayerID: UUID?
     @State private var isImportingData = false
@@ -59,6 +61,9 @@ struct ContentView: View {
     @State private var showBufferTool = false
     @State private var showGeoprocessing = false
     @State private var showRasterAnalysis = false
+    @State private var showFeatureEditor = false
+    @State private var showLayoutTool = false
+    @State private var isSnappingEnabled = true
     @State private var pendingGeoPackage: PendingGeoPackage?
     @State private var pendingFileGeodatabase: PendingFileGeodatabase?
     @State private var rasterPreviewLayerID: UUID?
@@ -110,6 +115,30 @@ struct ContentView: View {
                                 Label("Save project", systemImage: "square.and.arrow.down")
                             }
                             .disabled(layers.isEmpty)
+                            Button {
+                                undo()
+                            } label: {
+                                Label("Undo", systemImage: "arrow.uturn.backward")
+                            }
+                            .disabled(undoStack.isEmpty)
+                            Button {
+                                redo()
+                            } label: {
+                                Label("Redo", systemImage: "arrow.uturn.forward")
+                            }
+                            .disabled(redoStack.isEmpty)
+                            Divider()
+                            Button {
+                                undoSketchVertex()
+                            } label: {
+                                Label("Undo last sketch vertex", systemImage: "arrow.uturn.backward.circle")
+                            }
+                            .disabled(sketchCoordinates.isEmpty)
+                            Button {
+                                isSnappingEnabled.toggle()
+                            } label: {
+                                Label(isSnappingEnabled ? "Disable vertex snapping" : "Enable vertex snapping", systemImage: "dot.scope")
+                            }
                             Divider()
                             Button {
                                 attributeLayerID = selectedLayerID ?? layers.first?.id
@@ -212,6 +241,17 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showRasterAnalysis) {
             RasterAnalysisToolView(layers: $layers, activeLayerID: $selectedLayerID)
+        }
+        .sheet(isPresented: $showFeatureEditor) {
+            FeatureEditToolView(
+                layers: $layers,
+                activeLayerID: $selectedLayerID,
+                undoStack: $undoStack,
+                redoStack: $redoStack
+            )
+        }
+        .sheet(isPresented: $showLayoutTool) {
+            LayoutExportToolView(layers: layers)
         }
         .sheet(item: $pendingGeoPackage) { package in
             NavigationStack {
@@ -530,6 +570,10 @@ struct ContentView: View {
                             showGeoprocessing = true
                         } else if tab == "Imagery" {
                             showRasterAnalysis = true
+                        } else if tab == "Edit" {
+                            showFeatureEditor = true
+                        } else if tab == "Layout" {
+                            showLayoutTool = true
                         } else if tab != "Map" {
                             alertMessage = "\(tab) workspace is being connected to the GIS engine."
                         }
@@ -553,6 +597,7 @@ struct ContentView: View {
     }
 
     private func startDigitizing(_ geometryType: String) {
+        recordUndo()
         let layer = MapLayer(
             name: "\(geometryType) Layer",
             kind: .vector,
@@ -569,14 +614,15 @@ struct ContentView: View {
         guard let geometryType = digitizingGeometryType,
               let coordinate = proxy.convert(point, from: .local) else { return }
 
+        let snapped = isSnappingEnabled ? snappedCoordinate(coordinate, toleranceMeters: 15) : coordinate
         if geometryType == "Point" {
             let geometry = GeoJSONGeometry(
                 type: "Point",
-                coordinates: .array([.number(coordinate.longitude), .number(coordinate.latitude)])
+                coordinates: .array([.number(snapped.longitude), .number(snapped.latitude)])
             )
             appendDigitizedFeature(geometry)
         } else {
-            sketchCoordinates.append(coordinate)
+            sketchCoordinates.append(snapped)
         }
     }
 
@@ -611,6 +657,7 @@ struct ContentView: View {
     }
 
     private func appendDigitizedFeature(_ geometry: GeoJSONGeometry) {
+        recordUndo()
         guard let layerID = digitizingLayerID,
               let index = layers.firstIndex(where: { $0.id == layerID }) else { return }
         let nextNumber = layers[index].features.count + 1
@@ -620,6 +667,71 @@ struct ContentView: View {
         )
         layers[index].features.append(feature)
         selectedLayerID = layerID
+    }
+
+    private func undoSketchVertex() {
+        guard !sketchCoordinates.isEmpty else { return }
+        sketchCoordinates.removeLast()
+    }
+
+    private func snappedCoordinate(
+        _ candidate: CLLocationCoordinate2D,
+        toleranceMeters: Double
+    ) -> CLLocationCoordinate2D {
+        let vertices = layers
+            .filter { $0.isVisible && $0.id != digitizingLayerID && $0.kind == .vector }
+            .flatMap { layer in
+                layer.features.compactMap(\.geometry).flatMap { geometry in
+                    geometry.pointCoordinates
+                        + geometry.lineCoordinateGroups.flatMap { $0 }
+                        + geometry.polygonCoordinateGroups.flatMap { $0 }
+                }
+            }
+        var nearest: CLLocationCoordinate2D?
+        var nearestDistance = toleranceMeters
+        for vertex in vertices {
+            let distance = coordinateDistanceMeters(candidate, vertex)
+            if distance <= nearestDistance {
+                nearest = vertex
+                nearestDistance = distance
+            }
+        }
+        return nearest ?? candidate
+    }
+
+    private func coordinateDistanceMeters(_ first: CLLocationCoordinate2D, _ second: CLLocationCoordinate2D) -> Double {
+        let radius = 6_371_000.0
+        let lat1 = first.latitude * .pi / 180
+        let lat2 = second.latitude * .pi / 180
+        let dLat = (second.latitude - first.latitude) * .pi / 180
+        let dLon = (second.longitude - first.longitude) * .pi / 180
+        let a = sin(dLat / 2) * sin(dLat / 2)
+            + cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
+        return 2 * radius * asin(min(1, sqrt(a)))
+    }
+
+    private func recordUndo() {
+        undoStack.append(layers)
+        if undoStack.count > 30 { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+
+    private func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(layers)
+        layers = previous
+        if let selectedLayerID, !layers.contains(where: { $0.id == selectedLayerID }) {
+            self.selectedLayerID = layers.first?.id
+        }
+    }
+
+    private func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(layers)
+        layers = next
+        if let selectedLayerID, !layers.contains(where: { $0.id == selectedLayerID }) {
+            self.selectedLayerID = layers.first?.id
+        }
     }
 
     private func cancelDigitizing() {
@@ -872,6 +984,7 @@ struct ContentView: View {
 
     private func importFileGeodatabaseLayer(_ layerName: String, from geodatabase: PendingFileGeodatabase) {
         do {
+            recordUndo()
             let features = try GISVectorIOService.readFileGDBLayer(from: geodatabase.url, layerName: layerName)
             let layer = MapLayer(
                 name: "\(geodatabase.displayName) • \(layerName)",
@@ -891,6 +1004,7 @@ struct ContentView: View {
 
     private func importGeoPackageTable(_ table: String, from package: PendingGeoPackage) {
         do {
+            recordUndo()
             let features = try GISVectorIOService.readGeoPackage(from: package.url, table: table)
             let layer = MapLayer(
                 name: "\(package.displayName) • \(table)",
@@ -1103,15 +1217,19 @@ struct ContentView: View {
 
     private func toggleVisibility(for layer: MapLayer) {
         guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
+        recordUndo()
         layers[index].isVisible.toggle()
     }
 
     private func removeLayer(_ layer: MapLayer) {
+        recordUndo()
         layers.removeAll { $0.id == layer.id }
         if selectedLayerID == layer.id { selectedLayerID = nil }
     }
 
     private func deleteLayers(at offsets: IndexSet) {
+        guard !offsets.isEmpty else { return }
+        recordUndo()
         let ids = offsets.map { layers[$0].id }
         layers.removeAll { ids.contains($0.id) }
         if let selectedLayerID, ids.contains(selectedLayerID) {
@@ -1120,6 +1238,7 @@ struct ContentView: View {
     }
 
     private func moveLayers(from source: IndexSet, to destination: Int) {
+        recordUndo()
         layers.move(fromOffsets: source, toOffset: destination)
     }
 }
