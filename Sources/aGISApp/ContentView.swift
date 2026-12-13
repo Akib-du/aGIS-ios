@@ -12,6 +12,9 @@ struct ContentView: View {
     @State private var isExportingGeoJSON = false
     @State private var geoJSONExportData = Data()
     @State private var geoJSONExportFilename = "Layer.geojson"
+    @State private var isExportingKML = false
+    @State private var kmlExportData = Data()
+    @State private var kmlExportFilename = "Layer.kml"
     @State private var attributeLayerID: UUID?
     @State private var alertMessage: String?
 
@@ -70,6 +73,12 @@ struct ContentView: View {
                                 Label("Export selected as GeoJSON", systemImage: "square.and.arrow.up")
                             }
                             .disabled(selectedLayer?.features.isEmpty != false)
+                            Button {
+                                prepareKMLExport()
+                            } label: {
+                                Label("Export selected as KML", systemImage: "map")
+                            }
+                            .disabled(selectedLayer?.features.isEmpty != false)
                         } label: {
                             Label("Project", systemImage: "square.stack.3d.up")
                         }
@@ -101,6 +110,13 @@ struct ContentView: View {
             contentType: .json,
             defaultFilename: geoJSONExportFilename,
             onCompletion: handleGeoJSONSave
+        )
+        .fileExporter(
+            isPresented: $isExportingKML,
+            document: KMLFileDocument(data: kmlExportData),
+            contentType: .xml,
+            defaultFilename: kmlExportFilename,
+            onCompletion: handleKMLSave
         )
         .sheet(item: $attributeLayerID) { layerID in
             if let index = layers.firstIndex(where: { $0.id == layerID }) {
@@ -299,7 +315,7 @@ struct ContentView: View {
             try fileManager.createDirectory(at: importFolder, withIntermediateDirectories: true)
 
             var importedCount = 0
-            var parsedGeoJSONCount = 0
+            var parsedVectorFileCount = 0
             var failures: [String] = []
 
             for sourceURL in urls {
@@ -319,7 +335,14 @@ struct ContentView: View {
                     do {
                         let data = try Data(contentsOf: destination)
                         features = try GeoJSONService.decode(data).features
-                        parsedGeoJSONCount += 1
+                        parsedVectorFileCount += 1
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
+                } else if destination.pathExtension.lowercased() == "kml" {
+                    do {
+                        features = try KMLService.decode(Data(contentsOf: destination))
+                        parsedVectorFileCount += 1
                     } catch {
                         failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
                     }
@@ -344,8 +367,8 @@ struct ContentView: View {
                 }
             }
 
-            let unsupported = importedCount - parsedGeoJSONCount
-            var message = "Imported \(importedCount) file(s). \(parsedGeoJSONCount) GeoJSON file(s) were parsed and their features are drawn on the map."
+            let unsupported = importedCount - parsedVectorFileCount
+            var message = "Imported \(importedCount) file(s). \(parsedVectorFileCount) GeoJSON/KML file(s) were parsed and their supported features are drawn on the map."
             if unsupported > 0 {
                 message += " \(unsupported) other file(s) are stored and listed only; GDAL-backed rendering for Shapefile, GeoPackage, FileGDB and raster formats is not connected yet."
             }
@@ -429,6 +452,26 @@ struct ContentView: View {
             alertMessage = "GeoJSON exported: \(url.lastPathComponent)"
         case .failure(let error):
             alertMessage = "GeoJSON export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func prepareKMLExport() {
+        guard let layer = selectedLayer else { return }
+        do {
+            kmlExportData = try KMLService.encode(layer.features)
+            kmlExportFilename = "\(layer.name.replacingOccurrences(of: " ", with: "_")).kml"
+            isExportingKML = true
+        } catch {
+            alertMessage = "KML export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleKMLSave(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            alertMessage = "KML exported: \(url.lastPathComponent). KML export currently includes Point and LineString features."
+        case .failure(let error):
+            alertMessage = "KML export failed: \(error.localizedDescription)"
         }
     }
 
