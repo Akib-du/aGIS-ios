@@ -36,6 +36,24 @@ enum RasterMathOperation: String, CaseIterable, Identifiable {
     }
 }
 
+enum RasterResamplingAlgorithm: String, CaseIterable, Identifiable {
+    case nearest = "Nearest neighbour"
+    case bilinear = "Bilinear"
+    case cubic = "Cubic"
+    case lanczos = "Lanczos"
+
+    var id: String { rawValue }
+
+    var gdalName: String {
+        switch self {
+        case .nearest: return "near"
+        case .bilinear: return "bilinear"
+        case .cubic: return "cubic"
+        case .lanczos: return "lanczos"
+        }
+    }
+}
+
 enum RasterTerrainOperation: String, CaseIterable, Identifiable {
     case slope = "Slope"
     case aspect = "Aspect"
@@ -67,6 +85,8 @@ enum RasterAnalysisError: LocalizedError {
     case unsupportedBandCount
     case invalidClassCount
     case emptyRasterRange
+    case invalidCRS
+    case invalidResolution
 
     var errorDescription: String? {
         switch self {
@@ -78,6 +98,8 @@ enum RasterAnalysisError: LocalizedError {
         case .unsupportedBandCount: return "The input dataset does not contain enough bands for this index."
         case .invalidClassCount: return "Choose between 2 and 32 output classes."
         case .emptyRasterRange: return "The selected raster band contains no valid value range for reclassification."
+        case .invalidCRS: return "Enter a valid target EPSG code supported by the installed GDAL/PROJ data."
+        case .invalidResolution: return "Pixel size must be a finite positive number."
         }
     }
 }
@@ -469,6 +491,63 @@ enum RasterAnalysisService {
             row += rows
         }
         GDALFlushCache(output)
+    }
+
+    /// Reprojects and optionally resamples a raster using GDAL Warp.
+    static func reproject(
+        sourceURL: URL,
+        outputURL: URL,
+        targetEPSG: Int,
+        pixelSize: Double?,
+        resampling: RasterResamplingAlgorithm
+    ) throws {
+        guard (1000...999999).contains(targetEPSG) else {
+            throw RasterAnalysisError.invalidCRS
+        }
+        if let pixelSize, (!pixelSize.isFinite || pixelSize <= 0) {
+            throw RasterAnalysisError.invalidResolution
+        }
+        guard let source = GDALOpen(sourceURL.path, GA_ReadOnly) else {
+            throw RasterAnalysisError.cannotOpen
+        }
+        defer { GDALClose(source) }
+
+        var arguments: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>? = nil
+        let baseArguments = [
+            "-of", "GTiff",
+            "-t_srs", "EPSG:\(targetEPSG)",
+            "-r", resampling.gdalName,
+            "-dstalpha",
+            "-co", "TILED=YES",
+            "-co", "COMPRESS=DEFLATE",
+            "-co", "BIGTIFF=IF_SAFER"
+        ]
+        for item in baseArguments {
+            arguments = CSLAddString(arguments, item)
+        }
+        if let pixelSize {
+            for item in ["-tr", String(pixelSize), String(pixelSize)] {
+                arguments = CSLAddString(arguments, item)
+            }
+            arguments = CSLAddString(arguments, "-tap")
+        }
+        defer { CSLDestroy(arguments) }
+
+        guard let options = GDALWarpAppOptionsNew(arguments, nil) else {
+            throw RasterAnalysisError.createFailed
+        }
+        defer { GDALWarpAppOptionsFree(options) }
+        try? FileManager.default.removeItem(at: outputURL)
+
+        var sourceArray: [GDALDatasetH?] = [source]
+        var usageError: Int32 = 0
+        let result = outputURL.path.withCString { destination in
+            sourceArray.withUnsafeMutableBufferPointer { pointer in
+                GDALWarp(destination, nil, 1, pointer.baseAddress, options, &usageError)
+            }
+        }
+        guard let result else { throw RasterAnalysisError.writeFailed }
+        GDALClose(result)
     }
 
     static func terrain(

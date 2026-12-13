@@ -19,6 +19,9 @@ struct RasterAnalysisToolView: View {
     @State private var swirBand = "11"
     @State private var reclassBand = "1"
     @State private var reclassClasses = "5"
+    @State private var targetEPSG = "32646"
+    @State private var targetResolution = ""
+    @State private var resampling: RasterResamplingAlgorithm = .bilinear
     @State private var soilAdjustment = "0.5"
     @State private var isProcessing = false
     @State private var errorMessage: String?
@@ -63,6 +66,7 @@ struct RasterAnalysisToolView: View {
                         Text("Raster calculator").tag("Raster calculator")
                         Text("Terrain").tag("Terrain")
                         Text("Reclassify").tag("Reclassify")
+                        Text("Reproject / resample").tag("Reproject / resample")
                     }
                     if mode == "Spectral index" {
                         Picker("Index", selection: $index) {
@@ -95,6 +99,24 @@ struct RasterAnalysisToolView: View {
                         bandField("Input band", value: $reclassBand)
                         bandField("Number of classes (2–32)", value: $reclassClasses)
                         Text("Divides the valid band value range into equal intervals. Output classes are stored as integer values 1…N; NoData pixels remain NoData (-1).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if mode == "Reproject / resample" {
+                        bandField("Target EPSG", value: $targetEPSG)
+                        HStack {
+                            Text("Pixel size (optional)")
+                            Spacer()
+                            TextField("Metres/units", text: $targetResolution)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 120)
+                        }
+                        Picker("Resampling", selection: $resampling) {
+                            ForEach(RasterResamplingAlgorithm.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        Text("Uses GDAL Warp and PROJ. Leave pixel size empty to keep GDAL's calculated output resolution.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -166,6 +188,12 @@ struct RasterAnalysisToolView: View {
             let classes = Int(reclassClasses) ?? 0
             return band > 0 && (2...32).contains(classes)
         }
+        if mode == "Reproject / resample" {
+            let epsg = Int(targetEPSG) ?? 0
+            let resolution = targetResolution.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (1000...999999).contains(epsg)
+                && (resolution.isEmpty || (Double(resolution).map { $0.isFinite && $0 > 0 } ?? false))
+        }
         if mode == "Raster calculator" {
             return (Int(mathBandA) ?? 0) > 0 && (Int(mathBandB) ?? 0) > 0
         }
@@ -191,6 +219,8 @@ struct RasterAnalysisToolView: View {
             operationName = terrainOperation.rawValue
         } else if mode == "Reclassify" {
             operationName = "Reclass_B\(reclassBand)_C\(reclassClasses)"
+        } else if mode == "Reproject / resample" {
+            operationName = "EPSG\(targetEPSG)_\(resampling.gdalName)"
         } else if mode == "Raster calculator" {
             operationName = "BandMath_\(mathOperation.rawValue)_B\(mathBandA)_B\(mathBandB)"
         } else {
@@ -208,6 +238,10 @@ struct RasterAnalysisToolView: View {
         let mathBands = (Int(mathBandA) ?? 1, Int(mathBandB) ?? 1)
         let selectedReclassBand = Int(reclassBand) ?? 1
         let selectedClassCount = Int(reclassClasses) ?? 5
+        let selectedTargetEPSG = Int(targetEPSG) ?? 32646
+        let resolutionText = targetResolution.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectedResolution = resolutionText.isEmpty ? nil : Double(resolutionText)
+        let selectedResampling = resampling
         let bands = (
             Int(redBand) ?? 1,
             Int(greenBand) ?? 1,
@@ -233,6 +267,14 @@ struct RasterAnalysisToolView: View {
                             outputURL: outputURL,
                             bandNumber: selectedReclassBand,
                             classCount: selectedClassCount
+                        )
+                    } else if selectedMode == "Reproject / resample" {
+                        try RasterAnalysisService.reproject(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            targetEPSG: selectedTargetEPSG,
+                            pixelSize: selectedResolution,
+                            resampling: selectedResampling
                         )
                     } else if selectedMode == "Raster calculator" {
                         try RasterAnalysisService.calculateMath(
