@@ -35,6 +35,9 @@ struct ContentView: View {
     @State private var showAttributeTable = false
     @State private var selectedBasemap: GISBasemap = .standard
     @State private var currentMapCoordinate = CLLocationCoordinate2D(latitude: 23.8103, longitude: 90.4125)
+    @State private var digitizingGeometryType: String?
+    @State private var digitizingLayerID: UUID?
+    @State private var sketchCoordinates: [CLLocationCoordinate2D] = []
     @State private var alertMessage: String?
 
     @State private var cameraPosition: MapCameraPosition = .region(
@@ -99,6 +102,20 @@ struct ContentView: View {
                                 Label("Export selected as KML", systemImage: "map")
                             }
                             .disabled(selectedLayer?.features.isEmpty != false)
+                            Divider()
+                            Menu("Create vector layer") {
+                                Button("Point layer") { startDigitizing("Point") }
+                                Button("Line layer") { startDigitizing("LineString") }
+                                Button("Polygon layer") { startDigitizing("Polygon") }
+                            }
+                            Button("Finish sketch") {
+                                finishDigitizing()
+                            }
+                            .disabled(digitizingGeometryType == nil || digitizingGeometryType == "Point")
+                            Button("Stop digitizing") {
+                                cancelDigitizing()
+                            }
+                            .disabled(digitizingGeometryType == nil)
                         } label: {
                             Label("Project", systemImage: "square.stack.3d.up")
                         }
@@ -236,35 +253,40 @@ struct ContentView: View {
         VStack(spacing: 0) {
             tabBar
             ZStack(alignment: .bottomLeading) {
-                Map(position: $cameraPosition) {
-                    ForEach(layers.filter(\.isVisible)) { layer in
-                        ForEach(layer.features) { feature in
-                            if let geometry = feature.geometry {
-                                ForEach(Array(geometry.pointCoordinates.enumerated()), id: \.offset) { _, coordinate in
-                                    Marker(feature.displayName, coordinate: coordinate)
-                                        .tint(layer.color)
-                                }
-                                ForEach(Array(geometry.lineCoordinateGroups.enumerated()), id: \.offset) { _, coordinates in
-                                    MapPolyline(coordinates: coordinates)
-                                        .stroke(layer.color, lineWidth: 2.5)
-                                }
-                                ForEach(Array(geometry.polygonCoordinateGroups.enumerated()), id: \.offset) { _, coordinates in
-                                    MapPolygon(coordinates: coordinates)
-                                        .foregroundStyle(layer.color.opacity(0.22))
+                MapReader { proxy in
+                    Map(position: $cameraPosition) {
+                        ForEach(layers.filter(\.isVisible)) { layer in
+                            ForEach(layer.features) { feature in
+                                if let geometry = feature.geometry {
+                                    ForEach(Array(geometry.pointCoordinates.enumerated()), id: \.offset) { _, coordinate in
+                                        Marker(feature.displayName, coordinate: coordinate)
+                                            .tint(layer.color)
+                                    }
+                                    ForEach(Array(geometry.lineCoordinateGroups.enumerated()), id: \.offset) { _, coordinates in
+                                        MapPolyline(coordinates: coordinates)
+                                            .stroke(layer.color, lineWidth: 2.5)
+                                    }
+                                    ForEach(Array(geometry.polygonCoordinateGroups.enumerated()), id: \.offset) { _, coordinates in
+                                        MapPolygon(coordinates: coordinates)
+                                            .foregroundStyle(layer.color.opacity(0.22))
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                .mapStyle(selectedBasemap.style)
-                .mapControls {
-                    MapCompass()
-                    MapScaleView()
-                    MapUserLocationButton()
-                    MapPitchToggle()
-                }
-                .onMapCameraChange(frequency: .continuous) { context in
-                    currentMapCoordinate = context.region.center
+                    .mapStyle(selectedBasemap.style)
+                    .mapControls {
+                        MapCompass()
+                        MapScaleView()
+                        MapUserLocationButton()
+                        MapPitchToggle()
+                    }
+                    .onTapGesture { screenPoint in
+                        handleMapTap(screenPoint, proxy: proxy)
+                    }
+                    .onMapCameraChange(frequency: .continuous) { context in
+                        currentMapCoordinate = context.region.center
+                    }
                 }
 
                 basemapMenu
@@ -313,11 +335,17 @@ struct ContentView: View {
     }
 
     private var mapStatusText: String {
+        if let geometryType = digitizingGeometryType {
+            if geometryType == "Point" {
+                return "Digitizing Point layer: tap the map to add point features."
+            }
+            return "Digitizing \(geometryType): tap the map to add vertices (\(sketchCoordinates.count) collected), then choose Finish sketch."
+        }
         let count = layers.reduce(0) { $0 + $1.features.count }
         if count > 0 {
-            return "\(count) GeoJSON feature(s) loaded and drawn. Other GIS formats are stored in the workspace pending native GDAL/PROJ integration."
+            return "\(count) GeoJSON/KML feature(s) loaded and drawn. Other GIS formats are stored in the workspace pending native GDAL/PROJ integration."
         }
-        return "Open a project or add data. GeoJSON vector features can currently be parsed and drawn; full GDAL raster and vector support is still under development."
+        return "Open a project or add data. GeoJSON and basic KML vector features can currently be parsed and drawn; full GDAL raster and vector support is still under development."
     }
 
     private var tabBar: some View {
@@ -346,6 +374,82 @@ struct ContentView: View {
             .padding(.vertical, 8)
         }
         .background(.bar)
+    }
+
+    private func startDigitizing(_ geometryType: String) {
+        let layer = MapLayer(
+            name: "\(geometryType) Layer",
+            kind: .vector,
+            color: .purple
+        )
+        layers.insert(layer, at: 0)
+        selectedLayerID = layer.id
+        digitizingLayerID = layer.id
+        digitizingGeometryType = geometryType
+        sketchCoordinates = []
+    }
+
+    private func handleMapTap(_ point: CGPoint, proxy: MapProxy) {
+        guard let geometryType = digitizingGeometryType,
+              let coordinate = proxy.convert(point, from: .local) else { return }
+
+        if geometryType == "Point" {
+            let geometry = GeoJSONGeometry(
+                type: "Point",
+                coordinates: .array([.number(coordinate.longitude), .number(coordinate.latitude)])
+            )
+            appendDigitizedFeature(geometry)
+        } else {
+            sketchCoordinates.append(coordinate)
+        }
+    }
+
+    private func finishDigitizing() {
+        guard let geometryType = digitizingGeometryType else { return }
+        guard geometryType != "Point" else {
+            cancelDigitizing()
+            return
+        }
+        let minimumVertices = geometryType == "Polygon" ? 3 : 2
+        guard sketchCoordinates.count >= minimumVertices else {
+            alertMessage = "Add at least \(minimumVertices) map vertices before finishing this \(geometryType) sketch."
+            return
+        }
+
+        let positions = sketchCoordinates.map { coordinate in
+            JSONValue.array([.number(coordinate.longitude), .number(coordinate.latitude)])
+        }
+        let geometry: GeoJSONGeometry
+        if geometryType == "Polygon" {
+            var ring = positions
+            if let first = ring.first, ring.last != first {
+                ring.append(first)
+            }
+            geometry = GeoJSONGeometry(type: "Polygon", coordinates: .array([.array(ring)]))
+        } else {
+            geometry = GeoJSONGeometry(type: "LineString", coordinates: .array(positions))
+        }
+        appendDigitizedFeature(geometry)
+        cancelDigitizing()
+        alertMessage = "\(geometryType) feature added to the active vector layer."
+    }
+
+    private func appendDigitizedFeature(_ geometry: GeoJSONGeometry) {
+        guard let layerID = digitizingLayerID,
+              let index = layers.firstIndex(where: { $0.id == layerID }) else { return }
+        let nextNumber = layers[index].features.count + 1
+        let feature = GeoJSONFeature(
+            geometry: geometry,
+            properties: ["name": .string("\(geometry.type) \(nextNumber)")]
+        )
+        layers[index].features.append(feature)
+        selectedLayerID = layerID
+    }
+
+    private func cancelDigitizing() {
+        digitizingGeometryType = nil
+        digitizingLayerID = nil
+        sketchCoordinates = []
     }
 
     private func handleDataImport(_ result: Result<[URL], Error>) {
