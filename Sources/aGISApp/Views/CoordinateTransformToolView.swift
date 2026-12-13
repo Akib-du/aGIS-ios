@@ -1,4 +1,11 @@
 import SwiftUI
+import UIKit
+
+private struct CRSChoice: Identifiable {
+    let code: String
+    let name: String
+    var id: String { code }
+}
 
 struct CoordinateTransformToolView: View {
     @Environment(\.dismiss) private var dismiss
@@ -8,17 +15,17 @@ struct CoordinateTransformToolView: View {
     @State private var result: CoordinateTransformResult?
     @State private var errorMessage: String?
 
-    private let commonCRS: [(String, String)] = [
-        ("4326", "WGS 84 geographic"),
-        ("3857", "WGS 84 / Web Mercator"),
-        ("32645", "WGS 84 / UTM 45N"),
-        ("32646", "WGS 84 / UTM 46N"),
-        ("32647", "WGS 84 / UTM 47N"),
-        ("32648", "WGS 84 / UTM 48N"),
-        ("32745", "WGS 84 / UTM 45S"),
-        ("32746", "WGS 84 / UTM 46S"),
-        ("32747", "WGS 84 / UTM 47S"),
-        ("32748", "WGS 84 / UTM 48S")
+    private let commonCRS: [CRSChoice] = [
+        CRSChoice(code: "4326", name: "WGS 84 geographic"),
+        CRSChoice(code: "3857", name: "WGS 84 / Web Mercator"),
+        CRSChoice(code: "32645", name: "WGS 84 / UTM 45N"),
+        CRSChoice(code: "32646", name: "WGS 84 / UTM 46N"),
+        CRSChoice(code: "32647", name: "WGS 84 / UTM 47N"),
+        CRSChoice(code: "32648", name: "WGS 84 / UTM 48N"),
+        CRSChoice(code: "32745", name: "WGS 84 / UTM 45S"),
+        CRSChoice(code: "32746", name: "WGS 84 / UTM 46S"),
+        CRSChoice(code: "32747", name: "WGS 84 / UTM 47S"),
+        CRSChoice(code: "32748", name: "WGS 84 / UTM 48S")
     ]
 
     init(latitude: Double, longitude: Double) {
@@ -50,8 +57,8 @@ struct CoordinateTransformToolView: View {
 
                 Section("Target coordinate system") {
                     Picker("Common CRS", selection: $targetEPSG) {
-                        ForEach(commonCRS, id: \.0) { code, name in
-                            Text("EPSG:\(code) • \(name)").tag(code)
+                        ForEach(commonCRS) { option in
+                            Text("EPSG:\(option.code) • \(option.name)").tag(option.code)
                         }
                     }
                     TextField("EPSG code", text: $targetEPSG)
@@ -73,7 +80,7 @@ struct CoordinateTransformToolView: View {
                         LabeledContent("Northing / Y", value: result.northing.formatted(.number.precision(.fractionLength(3))))
                         LabeledContent("Target CRS", value: result.targetCRSName)
                         Button {
-                            GenUI.copy(String(format: "%.3f, %.3f", result.easting, result.northing))
+                            UIPasteboard.general.string = String(format: "%.3f, %.3f", result.easting, result.northing)
                         } label: {
                             Label("Copy X, Y", systemImage: "doc.on.doc")
                         }
