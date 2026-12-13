@@ -1,0 +1,5 @@
+Name: SQLite
+Description: SQLite provided by the selected Apple SDK
+Version: 3.54.1
+Libs: -lsqlite3
+Cflags:

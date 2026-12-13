@@ -58,6 +58,16 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Build for iOS devices
+        run: |
+          xcodebuild \
+            -project aGIS.xcodeproj \
+            -scheme aGIS \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DeviceDerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
       - name: Upload simulator app
         uses: actions/upload-artifact@v4
         with:

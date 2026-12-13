@@ -11,7 +11,6 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 - [x] Native basemap selector: Road, Satellite and Hybrid.
 - [x] Map center coordinate readout, zoom-scale tracking and user-location map control.
 - [ ] OpenStreetMap/Esri-specific basemap services with attribution and no-basemap mode.
-- [ ] Map coordinate readout, scale/zoom controls and map properties.
 - [ ] Current-location permission flow and placemark creation.
 - [ ] Landscape iPad workspace with resizable Contents and Geoprocessing panels.
 - [ ] Offline basemap/tile-region storage.
@@ -22,13 +21,15 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 - [x] GeoJSON Feature and FeatureCollection reader.
 - [x] GeoJSON Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon and GeometryCollection drawing.
 - [x] GeoJSON export for the selected vector layer.
-- [x] KML Point/LineString import and export.
-- [x] Basic KML Point and LineString import/export.
+- [x] Basic KML Point/LineString import and export.
 - [ ] KMZ archive import and export, plus broader KML geometry coverage.
-- [ ] Shapefile import from ZIP with SHP/SHX/DBF/PRJ sidecars and Shapefile export.
-- [ ] GeoPackage layer discovery, read and write.
+- [x] Shapefile reading from selected SHP plus matching DBF/SHX/PRJ/CPG sidecars.
+- [ ] Shapefile ZIP auto-extraction and export.
+- [x] GeoPackage vector feature-table discovery and read.
+- [ ] GeoPackage write-back and raster tile-table display.
 - [ ] File Geodatabase folder import and feature-class discovery.
-- [ ] GeoTIFF and GDAL-supported raster inspection and preview.
+- [x] GeoTIFF load/warp through GDALKit and separate raster preview.
+- [ ] Raster overlay on the map canvas and GDAL-supported raster styling.
 - [ ] Raster styling: grayscale, RGB band selection, stretch, colour ramps and NoData transparency.
 - [ ] Data source repair, relinking and project-relative paths.
 
@@ -55,7 +56,8 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 ## Coordinate reference systems and processing
 
 - [ ] PROJ-backed CRS search, inspection and coordinate transformation.
-- [ ] Vector Buffer, Clip, Merge and Dissolve.
+- [x] Vector Buffer with metre distance and optional dissolve.
+- [ ] Vector Clip, Merge, Dissolve and other overlay operations.
 - [ ] Spatial selection, intersection, difference and union.
 - [ ] Raster calculator and band math.
 - [ ] Raster reproject, resample, clip and reclassify.
@@ -82,11 +84,12 @@ This checklist tracks the Android aGIS source's documented 1.5.0 capabilities an
 
 - [x] SwiftUI iOS app target and XcodeGen project.
 - [x] GitHub Actions iOS Simulator build.
-- [ ] iOS-native GDAL/OGR, PROJ, GEOS and SQLite/GeoPackage dependency build.
+- [x] iOS-compatible GDALKit/PROJ and SQLite/GeoPackage dependencies link in the arm64 Simulator build.
+- [ ] Validate full iOS device target and GDAL/OGR driver availability.
 - [ ] Unit tests with sample GeoJSON, GeoPackage, Shapefile and GeoTIFF fixtures.
 - [ ] Device testing on iPhone and iPad; memory/performance profiling.
 - [ ] Signed device archive, IPA/TestFlight and release automation.
 
 ## Constraints to resolve
 
-The Android app's existing GDAL binaries are built for Android ARM64 and are not usable as iOS libraries. The iOS build needs separately compiled Apple-platform binaries or another compatible packaging route. The Android source also documents limitations such as no original-dataset write-back for vector edits, no complete raster-processing engine and no offline basemap download; these limitations are not silently treated as completed features in the iOS parity target.
+The Android app's existing GDAL binaries are built for Android ARM64 and are not usable as iOS libraries. iOS uses a separate Apple-platform GDALKit XCFramework. GeoTIFF preview is working as a separate screen; main-map raster overlays and most raster processing still require implementation. The Android source also documents limitations such as no original-dataset write-back for vector edits, no complete raster-processing engine and no offline basemap download; these limitations are not silently treated as completed features in the iOS parity target.

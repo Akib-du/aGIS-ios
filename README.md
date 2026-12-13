@@ -18,9 +18,13 @@ This repository is an actively developed native SwiftUI application. The current
 - MapKit Road/Satellite/Hybrid styles, coordinate readout and location control.
 - Point, LineString and Polygon digitizing.
 - Layer properties, display colour and Zoom to Layer.
-- GitHub Actions build for the iOS Simulator.
+- Shapefile reading from a selected SHP plus its DBF/SHX/PRJ/CPG sidecars.
+- GeoPackage feature-table discovery and vector feature loading.
+- GDALKit-backed GeoTIFF loading, EPSG:3857 cache creation and a separate raster preview.
+- Metric vector Buffer processing with optional dissolve, using GISTools.
+- GitHub Actions builds for arm64 iOS Simulator and generic iOS device targets.
 
-**Important:** This is not yet a full GIS engine. Shapefile, GeoPackage, File Geodatabase, KMZ and raster files may be copied into local app storage and listed, but they are not yet decoded or rendered. KML handling is currently limited to Point and LineString placemarks. GDAL, PROJ, GEOS, a raster pipeline, digitizing, full editing, geoprocessing, remote-sensing tools and print layout are not yet integrated. See ROADMAP.md for the parity checklist.
+**Important:** This is still an early GIS application, not complete Android aGIS parity. Shapefile sidecar bundles and GeoPackage vector tables can be decoded. GeoTIFF files are loaded by GDALKit/PROJ and can be inspected in a separate raster-preview screen, but they are not yet overlaid on the main map canvas. KML is currently limited to Point and LineString placemarks; KMZ and File Geodatabase are not yet supported. Vector Buffer is implemented; other vector analyses, raster calculator and remote-sensing indices, DEM terrain tools, full geometry editing/snapping, layout export, offline basemap downloads and Python processing remain unfinished. See ROADMAP.md for the complete status.
 
 ## Target feature set
 
@@ -43,7 +47,7 @@ The parity target is based on the functionality and documented limitations of th
 - iOS 17 deployment target
 - GitHub Actions on macOS to build the iOS Simulator application
 
-The Android GDAL binaries in the companion repository are Android ARM64 builds and cannot be linked into an iOS app. The iOS GIS engine must be packaged separately for Apple platforms. Native library integration will be validated for iOS architecture, simulator/device slices, licensing and app size before it is treated as available.
+The app uses GISTools for Swift-native vector operations, Shapefile coding and GeoPackage feature tables, plus GDALKit's Apple-platform XCFramework for GDAL/PROJ raster processing. Android GDAL binaries from the companion repository cannot be linked into iOS. GeoPackage's SQLite system-library lookup is redirected to the selected Apple SDK by the build workflow.
 
 ## Build
 
@@ -53,7 +57,9 @@ To build locally on macOS:
 
     brew install xcodegen
     xcodegen generate
+    export PKG_CONFIG_PATH="$PWD/build-support/pkgconfig"
     xcodebuild -project aGIS.xcodeproj -scheme aGIS -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+    xcodebuild -project aGIS.xcodeproj -scheme aGIS -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 
 ## Distribution
 
