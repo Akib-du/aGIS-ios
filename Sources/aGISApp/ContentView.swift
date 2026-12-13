@@ -80,6 +80,8 @@ struct ContentView: View {
     @State private var currentMapCoordinate = CLLocationCoordinate2D(latitude: 23.8103, longitude: 90.4125)
     @State private var currentMapZoom = 6.0
     @State private var placemarks: [GISPlacemark] = []
+    @State private var selectedXYZProvider: XYZBasemapProvider?
+    @State private var showXYZBasemap = false
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
     @State private var showBufferTool = false
@@ -384,6 +386,17 @@ struct ContentView: View {
                 )
             } else {
                 ContentUnavailableView("Raster unavailable", systemImage: "photo")
+            }
+        }
+        .sheet(isPresented: $showXYZBasemap) {
+            if let provider = selectedXYZProvider {
+                XYZBasemapView(
+                    provider: provider,
+                    initialCoordinate: currentMapCoordinate,
+                    initialZoom: currentMapZoom
+                )
+            } else {
+                ContentUnavailableView("Basemap unavailable", systemImage: "map")
             }
         }
         .sheet(isPresented: $showOfflineBasemap) {
@@ -746,14 +759,26 @@ struct ContentView: View {
 
     private var basemapMenu: some View {
         Menu {
-            ForEach(GISBasemap.allCases) { option in
-                Button {
-                    selectedBasemap = option
-                } label: {
-                    if selectedBasemap == option {
-                        Label(option.rawValue, systemImage: "checkmark")
-                    } else {
-                        Text(option.rawValue)
+            Section("Apple Maps") {
+                ForEach(GISBasemap.allCases) { option in
+                    Button {
+                        selectedBasemap = option
+                    } label: {
+                        if selectedBasemap == option {
+                            Label(option.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(option.rawValue)
+                        }
+                    }
+                }
+            }
+            Section("XYZ tile providers") {
+                ForEach(XYZBasemapProvider.allCases) { provider in
+                    Button {
+                        selectedXYZProvider = provider
+                        showXYZBasemap = true
+                    } label: {
+                        Label(provider.rawValue, systemImage: "map")
                     }
                 }
             }
