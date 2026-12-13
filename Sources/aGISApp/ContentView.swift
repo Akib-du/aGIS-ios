@@ -58,6 +58,7 @@ struct ContentView: View {
     @State private var showLayerProperties = false
     @State private var showBufferTool = false
     @State private var showGeoprocessing = false
+    @State private var showRasterAnalysis = false
     @State private var pendingGeoPackage: PendingGeoPackage?
     @State private var pendingFileGeodatabase: PendingFileGeodatabase?
     @State private var rasterPreviewLayerID: UUID?
@@ -208,6 +209,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showGeoprocessing) {
             GISProcessingToolView(layers: $layers, activeLayerID: $selectedLayerID)
+        }
+        .sheet(isPresented: $showRasterAnalysis) {
+            RasterAnalysisToolView(layers: $layers, activeLayerID: $selectedLayerID)
         }
         .sheet(item: $pendingGeoPackage) { package in
             NavigationStack {
@@ -524,6 +528,8 @@ struct ContentView: View {
                         selectedTab = tab
                         if tab == "Analysis" {
                             showGeoprocessing = true
+                        } else if tab == "Imagery" {
+                            showRasterAnalysis = true
                         } else if tab != "Map" {
                             alertMessage = "\(tab) workspace is being connected to the GIS engine."
                         }

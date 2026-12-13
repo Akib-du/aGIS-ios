@@ -1,0 +1,219 @@
+import SwiftUI
+
+struct RasterAnalysisToolView: View {
+    @Binding var layers: [MapLayer]
+    @Binding var activeLayerID: UUID?
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var sourceLayerID: UUID?
+    @State private var mode = "Spectral index"
+    @State private var index: RasterSpectralIndex = .ndvi
+    @State private var terrainOperation: RasterTerrainOperation = .slope
+    @State private var redBand = "4"
+    @State private var greenBand = "3"
+    @State private var nirBand = "8"
+    @State private var swirBand = "11"
+    @State private var soilAdjustment = "0.5"
+    @State private var isProcessing = false
+    @State private var errorMessage: String?
+
+    private var rasterLayers: [MapLayer] {
+        layers.filter { $0.kind == .raster && $0.sourceURL != nil }
+    }
+
+    init(layers: Binding<[MapLayer]>, activeLayerID: Binding<UUID?>) {
+        self._layers = layers
+        self._activeLayerID = activeLayerID
+        _sourceLayerID = State(initialValue: layers.wrappedValue.first(where: {
+            $0.kind == .raster && $0.sourceURL != nil
+        })?.id)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Input raster") {
+                    if rasterLayers.isEmpty {
+                        ContentUnavailableView(
+                            "No raster layer",
+                            systemImage: "square.3.layers.3d",
+                            description: Text("Add a GeoTIFF raster first.")
+                        )
+                    } else {
+                        Picker("Raster", selection: $sourceLayerID) {
+                            ForEach(rasterLayers) { layer in
+                                Text(layer.name).tag(Optional(layer.id))
+                            }
+                        }
+                        Text("Source: \(selectedSource?.sourceURL?.lastPathComponent ?? "—")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Analysis") {
+                    Picker("Tool type", selection: $mode) {
+                        Text("Spectral index").tag("Spectral index")
+                        Text("Terrain").tag("Terrain")
+                    }
+                    if mode == "Spectral index" {
+                        Picker("Index", selection: $index) {
+                            ForEach(RasterSpectralIndex.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        Text(index.formula)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        bandField("Red band", value: $redBand)
+                        bandField("Green band", value: $greenBand)
+                        bandField("NIR band", value: $nirBand)
+                        bandField("SWIR band", value: $swirBand)
+                        if index == .savi {
+                            bandField("Soil adjustment L (0–1)", value: $soilAdjustment)
+                        }
+                    } else {
+                        Picker("Terrain operation", selection: $terrainOperation) {
+                            ForEach(RasterTerrainOperation.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        Text("Uses GDAL DEMProcessing. Input should be a georeferenced elevation raster in a suitable projected CRS.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section {
+                    Button {
+                        run()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isProcessing {
+                                ProgressView("Processing raster…")
+                            } else {
+                                Label("Run raster analysis", systemImage: "play.fill")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isProcessing || selectedSource?.sourceURL == nil || !validParameters)
+                }
+            }
+            .navigationTitle("Raster Analysis")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .alert("Raster analysis", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+        }
+    }
+
+    private func bandField(_ title: String, value: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField("Band", text: value)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 90)
+        }
+    }
+
+    private var selectedSource: MapLayer? {
+        rasterLayers.first(where: { $0.id == sourceLayerID })
+    }
+
+    private var validParameters: Bool {
+        if mode == "Terrain" { return true }
+        let bandValues = [Int(redBand), Int(greenBand), Int(nirBand), Int(swirBand)]
+        guard bandValues.allSatisfy({ ($0 ?? 0) > 0 }) else { return false }
+        return index != .savi || (Double(soilAdjustment).map { $0 >= 0 && $0 <= 1 } ?? false)
+    }
+
+    private func run() {
+        guard let source = selectedSource, let sourceURL = source.sourceURL else { return }
+        let fileManager = FileManager.default
+        let outputFolder = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Analysis", isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        let operationName = mode == "Terrain" ? terrainOperation.rawValue : index.rawValue
+        let outputURL = outputFolder.appendingPathComponent(
+            "\(source.name.replacingOccurrences(of: " ", with: "_"))_\(operationName).tif"
+        )
+        let cacheURL = outputFolder.appendingPathComponent(
+            "\(UUID().uuidString)_3857.tif"
+        )
+        let selectedIndex = index
+        let selectedTerrain = terrainOperation
+        let bands = (
+            Int(redBand) ?? 1,
+            Int(greenBand) ?? 1,
+            Int(nirBand) ?? 1,
+            Int(swirBand) ?? 1
+        )
+        let soil = Double(soilAdjustment) ?? 0.5
+        isProcessing = true
+
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    if mode == "Terrain" {
+                        try RasterAnalysisService.terrain(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            operation: selectedTerrain
+                        )
+                    } else {
+                        try RasterAnalysisService.calculateIndex(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            index: selectedIndex,
+                            redBand: bands.0,
+                            greenBand: bands.1,
+                            nirBand: bands.2,
+                            swirBand: bands.3,
+                            soilAdjustment: soil
+                        )
+                    }
+                }.value
+
+                guard let raster = await GDALRaster.load(from: outputURL, cacheTo: cacheURL) else {
+                    throw RasterAnalysisError.cannotOpen
+                }
+                let layer = MapLayer(
+                    name: "\(source.name)_\(operationName)",
+                    kind: .raster,
+                    color: .green,
+                    sourceURL: outputURL,
+                    crs: "EPSG:3857",
+                    raster: raster,
+                    rasterCacheURL: cacheURL
+                )
+                layers.insert(layer, at: 0)
+                activeLayerID = layer.id
+                isProcessing = false
+                dismiss()
+            } catch {
+                isProcessing = false
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
