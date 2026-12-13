@@ -67,6 +67,12 @@ struct ContentView: View {
     @State private var isExportingKMZ = false
     @State private var kmzExportData = Data()
     @State private var kmzExportFilename = "Layer.kmz"
+    @State private var isExportingShapefile = false
+    @State private var shapefileExportData = Data()
+    @State private var shapefileExportFilename = "Layer.zip"
+    @State private var isExportingGeoPackage = false
+    @State private var geoPackageExportData = Data()
+    @State private var geoPackageExportFilename = "Layer.gpkg"
     @State private var attributeLayerID: UUID?
     @State private var showAttributeTable = false
     @State private var selectedBasemap: GISBasemap = .standard
@@ -181,6 +187,18 @@ struct ContentView: View {
                                 Label("Export selected as KMZ", systemImage: "archivebox")
                             }
                             .disabled(selectedLayer?.features.isEmpty != false)
+                            Button {
+                                prepareShapefileExport()
+                            } label: {
+                                Label("Export selected as Shapefile ZIP", systemImage: "shippingbox")
+                            }
+                            .disabled(selectedLayer?.features.isEmpty != false)
+                            Button {
+                                prepareGeoPackageExport()
+                            } label: {
+                                Label("Export selected as GeoPackage", systemImage: "cylinder")
+                            }
+                            .disabled(selectedLayer?.features.isEmpty != false)
                             Divider()
                             Menu("Create vector layer") {
                                 Button("Point layer") { startDigitizing("Point") }
@@ -248,6 +266,20 @@ struct ContentView: View {
             contentType: .zip,
             defaultFilename: kmzExportFilename,
             onCompletion: handleKMZSave
+        )
+        .fileExporter(
+            isPresented: $isExportingShapefile,
+            document: GISBinaryFileDocument(data: shapefileExportData),
+            contentType: .zip,
+            defaultFilename: shapefileExportFilename,
+            onCompletion: handleShapefileSave
+        )
+        .fileExporter(
+            isPresented: $isExportingGeoPackage,
+            document: GISBinaryFileDocument(data: geoPackageExportData),
+            contentType: .data,
+            defaultFilename: geoPackageExportFilename,
+            onCompletion: handleGeoPackageSave
         )
         .sheet(isPresented: $showAttributeTable) {
             if let layerID = attributeLayerID,
@@ -1268,6 +1300,56 @@ struct ContentView: View {
         switch result {
         case .success(let url): alertMessage = "KMZ exported: \(url.lastPathComponent)"
         case .failure(let error): alertMessage = "KMZ export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func prepareShapefileExport() {
+        guard let layer = selectedLayer else { return }
+        let features = layer.features
+        let name = layer.name
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try GISVectorIOService.shapefileArchive(features: features, layerName: name)
+                }.value
+                shapefileExportData = data
+                shapefileExportFilename = "\(name.replacingOccurrences(of: " ", with: "_")).zip"
+                isExportingShapefile = true
+            } catch {
+                alertMessage = "Shapefile export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleShapefileSave(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url): alertMessage = "Shapefile bundle exported: \(url.lastPathComponent)"
+        case .failure(let error): alertMessage = "Shapefile export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func prepareGeoPackageExport() {
+        guard let layer = selectedLayer else { return }
+        let features = layer.features
+        let name = layer.name
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try GISVectorIOService.geoPackageData(features: features, layerName: name)
+                }.value
+                geoPackageExportData = data
+                geoPackageExportFilename = "\(name.replacingOccurrences(of: " ", with: "_")).gpkg"
+                isExportingGeoPackage = true
+            } catch {
+                alertMessage = "GeoPackage export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleGeoPackageSave(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url): alertMessage = "GeoPackage exported: \(url.lastPathComponent)"
+        case .failure(let error): alertMessage = "GeoPackage export failed: \(error.localizedDescription)"
         }
     }
 
