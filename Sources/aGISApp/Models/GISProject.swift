@@ -28,11 +28,58 @@ struct GISProjectLayer: Codable, Identifiable {
     var rasterOpacity: Double? = nil
 }
 
+struct GISPlacemark: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var latitude: Double
+    var longitude: Double
+
+    init(
+        id: String = UUID().uuidString,
+        name: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        self.id = id
+        self.name = name
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+}
+
 struct GISMapView: Codable {
-    var latitude: Double = 23.8103
-    var longitude: Double = 90.4125
-    var zoom: Double = 6
-    var basemap: String = "standard"
+    var latitude: Double
+    var longitude: Double
+    var zoom: Double
+    var basemap: String
+    var placemarks: [GISPlacemark]
+
+    init(
+        latitude: Double = 23.8103,
+        longitude: Double = 90.4125,
+        zoom: Double = 6,
+        basemap: String = "standard",
+        placemarks: [GISPlacemark] = []
+    ) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.zoom = zoom
+        self.basemap = basemap
+        self.placemarks = placemarks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case latitude, longitude, zoom, basemap, placemarks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        latitude = try container.decodeIfPresent(Double.self, forKey: .latitude) ?? 23.8103
+        longitude = try container.decodeIfPresent(Double.self, forKey: .longitude) ?? 90.4125
+        zoom = try container.decodeIfPresent(Double.self, forKey: .zoom) ?? 6
+        basemap = try container.decodeIfPresent(String.self, forKey: .basemap) ?? "standard"
+        placemarks = try container.decodeIfPresent([GISPlacemark].self, forKey: .placemarks) ?? []
+    }
 }
 
 struct DecodedGISProject {

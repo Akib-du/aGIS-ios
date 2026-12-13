@@ -79,6 +79,7 @@ struct ContentView: View {
     @State private var selectedBasemap: GISBasemap = .standard
     @State private var currentMapCoordinate = CLLocationCoordinate2D(latitude: 23.8103, longitude: 90.4125)
     @State private var currentMapZoom = 6.0
+    @State private var placemarks: [GISPlacemark] = []
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
     @State private var showBufferTool = false
@@ -137,7 +138,12 @@ struct ContentView: View {
                             } label: {
                                 Label("Save project", systemImage: "square.and.arrow.down")
                             }
-                            .disabled(layers.isEmpty)
+                            .disabled(layers.isEmpty && placemarks.isEmpty)
+                            Button {
+                                addPlacemarkAtMapCenter()
+                            } label: {
+                                Label("Add placemark at map center", systemImage: "mappin.and.ellipse")
+                            }
                             Button {
                                 undo()
                             } label: {
@@ -415,6 +421,47 @@ struct ContentView: View {
                 }
             }
 
+            Section("Placemarks") {
+                if placemarks.isEmpty {
+                    Text("No saved placemarks")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(placemarks) { placemark in
+                    HStack(spacing: 8) {
+                        Button {
+                            zoomToPlacemark(placemark)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(placemark.name, systemImage: "mappin")
+                                    .lineLimit(1)
+                                Text(String(format: "%.5f, %.5f", placemark.latitude, placemark.longitude))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Spacer(minLength: 4)
+                        Menu {
+                            Button {
+                                zoomToPlacemark(placemark)
+                            } label: {
+                                Label("Zoom to placemark", systemImage: "viewfinder")
+                            }
+                            Button(role: .destructive) {
+                                deletePlacemark(placemark)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+
             Section("Workspace") {
                 Label("Add data", systemImage: "plus.circle")
                     .contentShape(Rectangle())
@@ -546,6 +593,17 @@ struct ContentView: View {
                                     }
                                 }
                             }
+                        }
+
+                        ForEach(placemarks) { placemark in
+                            Marker(
+                                placemark.name,
+                                coordinate: CLLocationCoordinate2D(
+                                    latitude: placemark.latitude,
+                                    longitude: placemark.longitude
+                                )
+                            )
+                            .tint(.red)
                         }
 
                         ForEach(layers.filter({ $0.isVisible && $0.kind == .vector })) { layer in
@@ -1328,6 +1386,7 @@ struct ContentView: View {
             }
 
             layers = restoredLayers
+            placemarks = project.mapView.placemarks
             undoStack.removeAll()
             redoStack.removeAll()
             selectedLayerID = project.activeLayerID.flatMap(UUID.init(uuidString:))
@@ -1499,7 +1558,8 @@ struct ContentView: View {
                 latitude: currentMapCoordinate.latitude,
                 longitude: currentMapCoordinate.longitude,
                 zoom: currentMapZoom,
-                basemap: selectedBasemap.rawValue
+                basemap: selectedBasemap.rawValue,
+                placemarks: placemarks
             )
         )
     }
@@ -1521,6 +1581,33 @@ struct ContentView: View {
         case .basemap: return .blue
         case .unknown: return .secondary
         }
+    }
+
+    private func addPlacemarkAtMapCenter() {
+        let number = placemarks.count + 1
+        let placemark = GISPlacemark(
+            name: "Placemark \(number)",
+            latitude: currentMapCoordinate.latitude,
+            longitude: currentMapCoordinate.longitude
+        )
+        placemarks.append(placemark)
+        alertMessage = "Saved \(placemark.name) at the current map center."
+    }
+
+    private func zoomToPlacemark(_ placemark: GISPlacemark) {
+        let coordinate = CLLocationCoordinate2D(
+            latitude: placemark.latitude,
+            longitude: placemark.longitude
+        )
+        currentMapCoordinate = coordinate
+        cameraPosition = .region(MKCoordinateRegion(
+            center: coordinate,
+            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+        ))
+    }
+
+    private func deletePlacemark(_ placemark: GISPlacemark) {
+        placemarks.removeAll { $0.id == placemark.id }
     }
 
     private func zoomToLayer(_ layer: MapLayer) {
