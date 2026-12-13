@@ -82,6 +82,7 @@ struct ContentView: View {
     @State private var placemarks: [GISPlacemark] = []
     @State private var selectedXYZProvider: XYZBasemapProvider?
     @State private var showXYZBasemap = false
+    @State private var showCoordinateTransform = false
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
     @State private var showBufferTool = false
@@ -147,6 +148,11 @@ struct ContentView: View {
                                 addPlacemarkAtMapCenter()
                             } label: {
                                 Label("Add placemark at map center", systemImage: "mappin.and.ellipse")
+                            }
+                            Button {
+                                showCoordinateTransform = true
+                            } label: {
+                                Label("Coordinate transform", systemImage: "arrow.left.arrow.right")
                             }
                             Button {
                                 undo()
@@ -398,6 +404,12 @@ struct ContentView: View {
             } else {
                 ContentUnavailableView("Basemap unavailable", systemImage: "map")
             }
+        }
+        .sheet(isPresented: $showCoordinateTransform) {
+            CoordinateTransformToolView(
+                latitude: currentMapCoordinate.latitude,
+                longitude: currentMapCoordinate.longitude
+            )
         }
         .sheet(isPresented: $showOfflineBasemap) {
             if let layerID = offlineBasemapLayerID,
