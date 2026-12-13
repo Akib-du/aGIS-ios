@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var kmlExportData = Data()
     @State private var kmlExportFilename = "Layer.kml"
     @State private var attributeLayerID: UUID?
+    @State private var showAttributeTable = false
     @State private var alertMessage: String?
 
     @State private var cameraPosition: MapCameraPosition = .region(
@@ -63,6 +64,7 @@ struct ContentView: View {
                             Divider()
                             Button {
                                 attributeLayerID = selectedLayerID ?? layers.first?.id
+                                showAttributeTable = true
                             } label: {
                                 Label("Attribute table", systemImage: "tablecells")
                             }
@@ -118,8 +120,9 @@ struct ContentView: View {
             defaultFilename: kmlExportFilename,
             onCompletion: handleKMLSave
         )
-        .sheet(item: $attributeLayerID) { layerID in
-            if let index = layers.firstIndex(where: { $0.id == layerID }) {
+        .sheet(isPresented: $showAttributeTable) {
+            if let layerID = attributeLayerID,
+               let index = layers.firstIndex(where: { $0.id == layerID }) {
                 AttributeTableView(layer: $layers[index])
             } else {
                 ContentUnavailableView("Layer unavailable", systemImage: "tablecells")
