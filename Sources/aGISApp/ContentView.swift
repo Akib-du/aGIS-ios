@@ -2,6 +2,22 @@ import SwiftUI
 import MapKit
 import UniformTypeIdentifiers
 
+private enum GISBasemap: String, CaseIterable, Identifiable {
+    case standard = "Road"
+    case imagery = "Satellite"
+    case hybrid = "Hybrid"
+
+    var id: String { rawValue }
+
+    var style: MapStyle {
+        switch self {
+        case .standard: return .standard
+        case .imagery: return .imagery
+        case .hybrid: return .hybrid
+        }
+    }
+}
+
 struct ContentView: View {
     @State private var layers: [MapLayer] = []
     @State private var selectedTab = "Map"
@@ -17,6 +33,8 @@ struct ContentView: View {
     @State private var kmlExportFilename = "Layer.kml"
     @State private var attributeLayerID: UUID?
     @State private var showAttributeTable = false
+    @State private var selectedBasemap: GISBasemap = .standard
+    @State private var currentMapCoordinate = CLLocationCoordinate2D(latitude: 23.8103, longitude: 90.4125)
     @State private var alertMessage: String?
 
     @State private var cameraPosition: MapCameraPosition = .region(
@@ -238,15 +256,27 @@ struct ContentView: View {
                         }
                     }
                 }
-                .mapStyle(.standard)
+                .mapStyle(selectedBasemap.style)
                 .mapControls {
                     MapCompass()
                     MapScaleView()
+                    MapUserLocationButton()
+                    MapPitchToggle()
                 }
+                .onMapCameraChange(frequency: .continuous) { context in
+                    currentMapCoordinate = context.region.center
+                }
+
+                basemapMenu
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(12)
 
                 VStack(alignment: .leading, spacing: 5) {
                     Label("aGIS map workspace", systemImage: "map")
                         .font(.caption.weight(.semibold))
+                    Text(String(format: "Lat %.5f   Lon %.5f", currentMapCoordinate.latitude, currentMapCoordinate.longitude))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
                     Text(mapStatusText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -258,6 +288,28 @@ struct ContentView: View {
             }
         }
         .background(Color(uiColor: .systemBackground))
+    }
+
+    private var basemapMenu: some View {
+        Menu {
+            ForEach(GISBasemap.allCases) { option in
+                Button {
+                    selectedBasemap = option
+                } label: {
+                    if selectedBasemap == option {
+                        Label(option.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(option.rawValue)
+                    }
+                }
+            }
+        } label: {
+            Label(selectedBasemap.rawValue, systemImage: "square.3.layers.3d")
+                .font(.caption.weight(.semibold))
+                .padding(9)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .accessibilityLabel("Choose basemap")
     }
 
     private var mapStatusText: String {
@@ -410,8 +462,13 @@ struct ContentView: View {
                     )
                 }
                 selectedLayerID = project.activeLayerID.flatMap(UUID.init(uuidString:))
+                currentMapCoordinate = CLLocationCoordinate2D(
+                    latitude: project.mapView.latitude,
+                    longitude: project.mapView.longitude
+                )
+                selectedBasemap = GISBasemap(rawValue: project.mapView.basemap) ?? .standard
                 cameraPosition = .region(MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: project.mapView.latitude, longitude: project.mapView.longitude),
+                    center: currentMapCoordinate,
                     span: MKCoordinateSpan(
                         latitudeDelta: max(0.001, 180 / pow(2, project.mapView.zoom)),
                         longitudeDelta: max(0.001, 360 / pow(2, project.mapView.zoom))
@@ -493,7 +550,13 @@ struct ContentView: View {
                     crs: layer.crs
                 )
             },
-            activeLayerID: selectedLayerID?.uuidString
+            activeLayerID: selectedLayerID?.uuidString,
+            mapView: GISMapView(
+                latitude: currentMapCoordinate.latitude,
+                longitude: currentMapCoordinate.longitude,
+                zoom: 6,
+                basemap: selectedBasemap.rawValue
+            )
         )
     }
 
