@@ -35,6 +35,9 @@ struct ContentView: View {
     @State private var showAttributeTable = false
     @State private var selectedBasemap: GISBasemap = .standard
     @State private var currentMapCoordinate = CLLocationCoordinate2D(latitude: 23.8103, longitude: 90.4125)
+    @State private var currentMapZoom = 6.0
+    @State private var propertiesLayerID: UUID?
+    @State private var showLayerProperties = false
     @State private var digitizingGeometryType: String?
     @State private var digitizingLayerID: UUID?
     @State private var sketchCoordinates: [CLLocationCoordinate2D] = []
@@ -211,6 +214,14 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .sheet(isPresented: $showLayerProperties) {
+            if let layerID = propertiesLayerID,
+               let index = layers.firstIndex(where: { $0.id == layerID }) {
+                LayerPropertiesView(layer: $layers[index])
+            } else {
+                ContentUnavailableView("Layer unavailable", systemImage: "square.3.layers.3d")
+            }
+        }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 220, ideal: 270)
     }
@@ -238,6 +249,39 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(layer.isVisible ? "Hide \(layer.name)" : "Show \(layer.name)")
+
+            Menu {
+                Button {
+                    zoomToLayer(layer)
+                } label: {
+                    Label("Zoom to layer", systemImage: "viewfinder")
+                }
+                Button {
+                    propertiesLayerID = layer.id
+                    showLayerProperties = true
+                } label: {
+                    Label("Properties", systemImage: "slider.horizontal.3")
+                }
+                if !layer.features.isEmpty {
+                    Button {
+                        selectedLayerID = layer.id
+                        attributeLayerID = layer.id
+                        showAttributeTable = true
+                    } label: {
+                        Label("Attribute table", systemImage: "tablecells")
+                    }
+                }
+                Button(role: .destructive) {
+                    removeLayer(layer)
+                } label: {
+                    Label("Remove layer", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 28)
+            }
+            .accessibilityLabel("More options for \(layer.name)")
         }
         .padding(.vertical, 3)
     }
@@ -286,6 +330,8 @@ struct ContentView: View {
                     }
                     .onMapCameraChange(frequency: .continuous) { context in
                         currentMapCoordinate = context.region.center
+                        let latitudeSpan = max(context.region.span.latitudeDelta, 0.001)
+                        currentMapZoom = log2(180.0 / latitudeSpan)
                     }
                 }
 
@@ -570,6 +616,7 @@ struct ContentView: View {
                     latitude: project.mapView.latitude,
                     longitude: project.mapView.longitude
                 )
+                currentMapZoom = project.mapView.zoom
                 selectedBasemap = GISBasemap(rawValue: project.mapView.basemap) ?? .standard
                 cameraPosition = .region(MKCoordinateRegion(
                     center: currentMapCoordinate,
@@ -658,7 +705,7 @@ struct ContentView: View {
             mapView: GISMapView(
                 latitude: currentMapCoordinate.latitude,
                 longitude: currentMapCoordinate.longitude,
-                zoom: 6,
+                zoom: currentMapZoom,
                 basemap: selectedBasemap.rawValue
             )
         )
@@ -681,6 +728,37 @@ struct ContentView: View {
         case .basemap: return .blue
         case .unknown: return .secondary
         }
+    }
+
+    private func zoomToLayer(_ layer: MapLayer) {
+        let coordinates = layer.features.compactMap { $0.geometry }.flatMap { geometry in
+            geometry.pointCoordinates
+                + geometry.lineCoordinateGroups.flatMap { $0 }
+                + geometry.polygonCoordinateGroups.flatMap { $0 }
+        }
+        guard !coordinates.isEmpty else {
+            alertMessage = "This layer has no parsed geometries to zoom to."
+            return
+        }
+
+        let latitudes = coordinates.map(\.latitude)
+        let longitudes = coordinates.map(\.longitude)
+        guard let minLatitude = latitudes.min(),
+              let maxLatitude = latitudes.max(),
+              let minLongitude = longitudes.min(),
+              let maxLongitude = longitudes.max() else { return }
+
+        let center = CLLocationCoordinate2D(
+            latitude: (minLatitude + maxLatitude) / 2,
+            longitude: (minLongitude + maxLongitude) / 2
+        )
+        let latitudeSpan = max((maxLatitude - minLatitude) * 1.35, 0.005)
+        let longitudeSpan = max((maxLongitude - minLongitude) * 1.35, 0.005)
+        currentMapCoordinate = center
+        cameraPosition = .region(MKCoordinateRegion(
+            center: center,
+            span: MKCoordinateSpan(latitudeDelta: latitudeSpan, longitudeDelta: longitudeSpan)
+        ))
     }
 
     private func toggleVisibility(for layer: MapLayer) {
