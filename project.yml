@@ -18,6 +18,9 @@ packages:
   gis-tools-geopackage:
     url: https://github.com/Outdooractive/gis-tools-geopackage
     from: 3.0.0
+  GDALKit:
+    url: https://github.com/sirleech/GDALKit.git
+    from: 0.1.1
 targets:
   aGIS:
     type: application
@@ -31,6 +34,10 @@ targets:
         product: GISToolsShapefile
       - package: gis-tools-geopackage
         product: GISToolsGeoPackage
+      - package: GDALKit
+        product: GDALKit
+      - package: GDALKit
+        product: CGDAL
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agis.ios
@@ -42,3 +49,4 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_EMIT_LOC_STRINGS: YES
         SUPPORTS_MACCATALYST: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
