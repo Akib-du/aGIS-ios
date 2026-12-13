@@ -28,6 +28,19 @@ struct RasterAnalysisToolView: View {
     @State private var targetResolution = ""
     @State private var resampling: RasterResamplingAlgorithm = .bilinear
     @State private var soilAdjustment = "0.5"
+    @State private var thermalBand = "1"
+    @State private var thermalProduct: LandsatThermalProduct = .level2SurfaceTemperature
+    @State private var radianceScale = ""
+    @State private var radianceOffset = ""
+    @State private var thermalK1 = "774.8853"
+    @State private var thermalK2 = "1321.0789"
+    @State private var thermalWavelength = "10.9"
+    @State private var thermalEmissivity = "0.97"
+    @State private var l2TemperatureScale = "0.00341802"
+    @State private var l2TemperatureOffset = "149.0"
+    @State private var thermalMetric: ThermalMetric = .uhiAnomaly
+    @State private var ruralReferenceMean = ""
+    @State private var metricBand = "1"
     @State private var isProcessing = false
     @State private var errorMessage: String?
 
@@ -73,6 +86,8 @@ struct RasterAnalysisToolView: View {
                         Text("Reclassify").tag("Reclassify")
                         Text("Reproject / resample").tag("Reproject / resample")
                         Text("Hydrology (TWI / SPI)").tag("Hydrology")
+                        Text("Thermal LST").tag("Thermal LST")
+                        Text("UHI / UTFVI").tag("Thermal metric")
                     }
                     if mode == "Spectral index" {
                         Picker("Index", selection: $index) {
@@ -107,6 +122,47 @@ struct RasterAnalysisToolView: View {
                         Text("Divides the valid band value range into equal intervals. Output classes are stored as integer values 1…N; NoData pixels remain NoData (-1).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if mode == "Thermal LST" {
+                        Picker("Landsat product", selection: $thermalProduct) {
+                            ForEach(LandsatThermalProduct.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        bandField("Thermal band", value: $thermalBand)
+                        if thermalProduct == .level1Radiance {
+                            bandField("Radiance multiplier", value: $radianceScale)
+                            bandField("Radiance add", value: $radianceOffset)
+                            bandField("K1 constant", value: $thermalK1)
+                            bandField("K2 constant", value: $thermalK2)
+                            bandField("Wavelength (µm)", value: $thermalWavelength)
+                            bandField("Emissivity (0–1)", value: $thermalEmissivity)
+                            Text("Enter the values from the Landsat MTL metadata for the selected thermal band. Output is emissivity-corrected land-surface temperature in °C.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            bandField("Temperature scale", value: $l2TemperatureScale)
+                            bandField("Temperature offset (K)", value: $l2TemperatureOffset)
+                            Text("For Landsat Collection 2 Level-2 ST products, confirm scale/offset from the product metadata. Default values are the common ST_B10 scaling constants; output is °C.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if mode == "Thermal metric" {
+                        Picker("Metric", selection: $thermalMetric) {
+                            ForEach(ThermalMetric.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        bandField("LST band (°C)", value: $metricBand)
+                        if thermalMetric == .uhiAnomaly {
+                            bandField("Rural reference LST (°C)", value: $ruralReferenceMean)
+                            Text("Produces pixel LST minus the user-supplied rural reference temperature. This is a local UHI anomaly raster; choose a defensible rural reference area/mean first.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("UTFVI = (LST(K) − mean LST(K)) / mean LST(K), with the mean calculated from valid cells in the input raster.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else if mode == "Hydrology" {
                         Picker("Index", selection: $hydrologyIndex) {
                             ForEach(HydrologyRasterIndex.allCases) { item in
@@ -216,6 +272,30 @@ struct RasterAnalysisToolView: View {
             let classes = Int(reclassClasses) ?? 0
             return band > 0 && (2...32).contains(classes)
         }
+        if mode == "Thermal LST" {
+            let band = Int(thermalBand) ?? 0
+            guard band > 0 else { return false }
+            if thermalProduct == .level1Radiance {
+                guard let mult = Double(radianceScale), mult.isFinite, mult > 0,
+                      let add = Double(radianceOffset), add.isFinite,
+                      let k1 = Double(thermalK1), k1.isFinite, k1 > 0,
+                      let k2 = Double(thermalK2), k2.isFinite, k2 > 0,
+                      let wavelength = Double(thermalWavelength), wavelength.isFinite, wavelength > 0,
+                      let emissivity = Double(thermalEmissivity), emissivity.isFinite,
+                      emissivity > 0, emissivity <= 1 else { return false }
+                return true
+            }
+            guard let scale = Double(l2TemperatureScale), scale.isFinite, scale > 0,
+                  let offset = Double(l2TemperatureOffset), offset.isFinite, offset > 0 else { return false }
+            return true
+        }
+        if mode == "Thermal metric" {
+            guard (Int(metricBand) ?? 0) > 0 else { return false }
+            if thermalMetric == .uhiAnomaly {
+                return Double(ruralReferenceMean).map { $0.isFinite && (-100...100).contains($0) } ?? false
+            }
+            return true
+        }
         if mode == "Hydrology" {
             return hydrologyFlowLayerID != nil
                 && hydrologyFlowLayerID != sourceLayerID
@@ -256,6 +336,10 @@ struct RasterAnalysisToolView: View {
             operationName = "Reclass_B\(reclassBand)_C\(reclassClasses)"
         } else if mode == "Hydrology" {
             operationName = hydrologyIndex == .twi ? "TWI" : "SPI"
+        } else if mode == "Thermal LST" {
+            operationName = thermalProduct == .level1Radiance ? "LST_L1" : "LST_L2"
+        } else if mode == "Thermal metric" {
+            operationName = thermalMetric == .uhiAnomaly ? "UHI_Anomaly" : "UTFVI"
         } else if mode == "Reproject / resample" {
             operationName = "EPSG\(targetEPSG)_\(resampling.gdalName)"
         } else if mode == "Raster calculator" {
@@ -280,6 +364,19 @@ struct RasterAnalysisToolView: View {
         let selectedSlopeBand = Int(hydrologySlopeBand) ?? 1
         let selectedFlowBand = Int(hydrologyFlowBand) ?? 1
         let selectedCellSize = Double(hydrologyCellSize) ?? 30
+        let selectedThermalBand = Int(thermalBand) ?? 1
+        let selectedThermalProduct = thermalProduct
+        let selectedRadianceScale = Double(radianceScale) ?? 0
+        let selectedRadianceOffset = Double(radianceOffset) ?? 0
+        let selectedK1 = Double(thermalK1) ?? 0
+        let selectedK2 = Double(thermalK2) ?? 0
+        let selectedWavelength = Double(thermalWavelength) ?? 0
+        let selectedEmissivity = Double(thermalEmissivity) ?? 0
+        let selectedL2Scale = Double(l2TemperatureScale) ?? 0
+        let selectedL2Offset = Double(l2TemperatureOffset) ?? 0
+        let selectedThermalMetric = thermalMetric
+        let selectedMetricBand = Int(metricBand) ?? 1
+        let selectedRuralMean = Double(ruralReferenceMean)
         let flowAccumulationURL = rasterLayers.first(where: { $0.id == hydrologyFlowLayerID })?.sourceURL
         let resolutionText = targetResolution.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedResolution = resolutionText.isEmpty ? nil : Double(resolutionText)
@@ -322,6 +419,29 @@ struct RasterAnalysisToolView: View {
                             accumulationBandNumber: selectedFlowBand,
                             cellSizeMeters: selectedCellSize,
                             index: selectedHydrologyIndex
+                        )
+                    } else if selectedMode == "Thermal LST" {
+                        try ThermalRasterService.calculateLST(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            bandNumber: selectedThermalBand,
+                            product: selectedThermalProduct,
+                            radianceScale: selectedRadianceScale,
+                            radianceOffset: selectedRadianceOffset,
+                            k1: selectedK1,
+                            k2: selectedK2,
+                            wavelengthMicrometers: selectedWavelength,
+                            emissivity: selectedEmissivity,
+                            surfaceTemperatureScale: selectedL2Scale,
+                            surfaceTemperatureOffset: selectedL2Offset
+                        )
+                    } else if selectedMode == "Thermal metric" {
+                        try ThermalRasterService.calculateMetric(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            bandNumber: selectedMetricBand,
+                            metric: selectedThermalMetric,
+                            ruralReferenceMeanCelsius: selectedRuralMean
                         )
                     } else if selectedMode == "Reproject / resample" {
                         try RasterAnalysisService.reproject(
