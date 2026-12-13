@@ -13,6 +13,8 @@ enum GISVectorIOError: LocalizedError {
     case datasetOpenFailed
     case noVectorLayers
     case layerNotFound(String)
+    case missingLayerCRS(String)
+    case coordinateTransformFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -30,6 +32,10 @@ enum GISVectorIOError: LocalizedError {
             return "No vector feature classes were found in the selected dataset."
         case .layerNotFound(let name):
             return "The vector layer '\(name)' was not found in this dataset."
+        case .missingLayerCRS(let name):
+            return "The File Geodatabase layer '\(name)' does not define a coordinate reference system; import was stopped to avoid placing features at the wrong location."
+        case .coordinateTransformFailed(let name):
+            return "The File Geodatabase layer '\(name)' could not be transformed to EPSG:4326."
         }
     }
 }
@@ -92,12 +98,34 @@ enum GISVectorIOService {
         guard let layer = layerName.withCString({ GDALDatasetGetLayerByName(dataset, $0) }) else {
             throw GISVectorIOError.layerNotFound(layerName)
         }
+        guard let layerSRS = OGR_L_GetSpatialRef(layer),
+              let sourceSRS = OSRClone(layerSRS),
+              let targetSRS = OSRNewSpatialReference(nil) else {
+            throw GISVectorIOError.missingLayerCRS(layerName)
+        }
+        defer {
+            OSRDestroySpatialReference(sourceSRS)
+            OSRDestroySpatialReference(targetSRS)
+        }
+        guard OSRImportFromEPSG(targetSRS, 4326) == OGRERR_NONE else {
+            throw GISVectorIOError.coordinateTransformFailed(layerName)
+        }
+        OSRSetAxisMappingStrategy(sourceSRS, OAMS_TRADITIONAL_GIS_ORDER)
+        OSRSetAxisMappingStrategy(targetSRS, OAMS_TRADITIONAL_GIS_ORDER)
+        guard let coordinateTransform = OCTNewCoordinateTransformation(sourceSRS, targetSRS) else {
+            throw GISVectorIOError.coordinateTransformFailed(layerName)
+        }
+        defer { OCTDestroyCoordinateTransformation(coordinateTransform) }
+
         OGR_L_ResetReading(layer)
         var output: [GeoJSONFeature] = []
         while let feature = OGR_L_GetNextFeature(layer) {
             defer { OGR_F_Destroy(feature) }
-            guard let geometry = OGR_F_GetGeometryRef(feature),
-                  let rawJSON = OGR_G_ExportToJson(geometry) else { continue }
+            guard let geometry = OGR_F_GetGeometryRef(feature) else { continue }
+            guard OGR_G_Transform(geometry, coordinateTransform) == OGRERR_NONE else {
+                throw GISVectorIOError.coordinateTransformFailed(layerName)
+            }
+            guard let rawJSON = OGR_G_ExportToJson(geometry) else { continue }
             let geometryJSON = String(cString: rawJSON)
             VSIFree(UnsafeMutableRawPointer(rawJSON))
 
