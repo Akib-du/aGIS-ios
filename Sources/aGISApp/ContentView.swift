@@ -3,13 +3,20 @@ import MapKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @State private var layers: [MapLayer] = [
-        MapLayer(name: "Study area (sample)", kind: .vector, color: .orange)
-    ]
+    @State private var layers: [MapLayer] = []
     @State private var selectedTab = "Map"
     @State private var selectedLayerID: UUID?
-    @State private var isImporting = false
+    @State private var isImportingData = false
+    @State private var isOpeningProject = false
+    @State private var isExportingProject = false
     @State private var alertMessage: String?
+
+    @State private var cameraPosition: MapCameraPosition = .region(
+        MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 23.8103, longitude: 90.4125),
+            span: MKCoordinateSpan(latitudeDelta: 8, longitudeDelta: 8)
+        )
+    )
 
     private let tabs = ["Map", "Layout", "Insert", "Edit", "Analysis", "Imagery"]
 
@@ -29,26 +36,47 @@ struct ContentView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button {
-                            isImporting = true
+                        Menu {
+                            Button {
+                                isImportingData = true
+                            } label: {
+                                Label("Add data", systemImage: "plus")
+                            }
+                            Button {
+                                isOpeningProject = true
+                            } label: {
+                                Label("Open aGIS project", systemImage: "folder")
+                            }
+                            Button {
+                                isExportingProject = true
+                            } label: {
+                                Label("Save project", systemImage: "square.and.arrow.down")
+                            }
+                            .disabled(layers.isEmpty)
                         } label: {
-                            Label("Add data", systemImage: "plus")
+                            Label("Project", systemImage: "square.stack.3d.up")
                         }
-                        .accessibilityHint("Import GIS files from the Files app")
-
-                        Button {} label: {
-                            Image(systemName: "arrow.uturn.backward")
-                        }
-                        .disabled(true)
-                        .accessibilityLabel("Undo (not available yet)")
                     }
                 }
         }
         .fileImporter(
-            isPresented: $isImporting,
+            isPresented: $isImportingData,
             allowedContentTypes: [.item],
             allowsMultipleSelection: true,
-            onCompletion: handleImport
+            onCompletion: handleDataImport
+        )
+        .fileImporter(
+            isPresented: $isOpeningProject,
+            allowedContentTypes: [.json, .data],
+            allowsMultipleSelection: true,
+            onCompletion: handleProjectOpen
+        )
+        .fileExporter(
+            isPresented: $isExportingProject,
+            document: GISProjectDocument(project: makeProject()),
+            contentType: .json,
+            defaultFilename: "aGIS_Project.agis",
+            onCompletion: handleProjectSave
         )
         .alert("aGIS", isPresented: Binding(
             get: { alertMessage != nil },
@@ -90,7 +118,10 @@ struct ContentView: View {
             Section("Workspace") {
                 Label("Add data", systemImage: "plus.circle")
                     .contentShape(Rectangle())
-                    .onTapGesture { isImporting = true }
+                    .onTapGesture { isImportingData = true }
+                Label("Open project", systemImage: "folder")
+                    .contentShape(Rectangle())
+                    .onTapGesture { isOpeningProject = true }
                 Label("Coordinate system", systemImage: "globe")
                     .foregroundStyle(.secondary)
             }
@@ -108,9 +139,10 @@ struct ContentView: View {
                 Text(layer.name)
                     .font(.body)
                     .lineLimit(1)
-                Text(layer.sourceURL == nil ? layer.kind.rawValue : "\(layer.kind.rawValue) • local file")
+                Text(layerDetail(layer))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             Button {
@@ -125,22 +157,47 @@ struct ContentView: View {
         .padding(.vertical, 3)
     }
 
+    private func layerDetail(_ layer: MapLayer) -> String {
+        if layer.kind == .vector && !layer.features.isEmpty {
+            return "Vector • \(layer.features.count) features • \(layer.crs)"
+        }
+        return layer.sourceURL == nil ? layer.kind.rawValue : "\(layer.kind.rawValue) • local file"
+    }
+
     private var workspace: some View {
         VStack(spacing: 0) {
             tabBar
             ZStack(alignment: .bottomLeading) {
-                Map(initialPosition: .automatic)
-                    .mapStyle(.standard)
-                    .mapControls {
-                        MapCompass()
-                        MapScaleView()
-                        MapUserLocationButton()
+                Map(position: $cameraPosition) {
+                    ForEach(layers.filter(\.isVisible)) { layer in
+                        ForEach(layer.features) { feature in
+                            if let geometry = feature.geometry {
+                                ForEach(Array(geometry.pointCoordinates.enumerated()), id: \.offset) { _, coordinate in
+                                    Marker(feature.displayName, coordinate: coordinate)
+                                        .tint(layer.color)
+                                }
+                                ForEach(Array(geometry.lineCoordinateGroups.enumerated()), id: \.offset) { _, coordinates in
+                                    MapPolyline(coordinates: coordinates)
+                                        .stroke(layer.color, lineWidth: 2.5)
+                                }
+                                ForEach(Array(geometry.polygonCoordinateGroups.enumerated()), id: \.offset) { _, coordinates in
+                                    MapPolygon(coordinates: coordinates)
+                                        .foregroundStyle(layer.color.opacity(0.22))
+                                }
+                            }
+                        }
                     }
+                }
+                .mapStyle(.standard)
+                .mapControls {
+                    MapCompass()
+                    MapScaleView()
+                }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Label("Native map workspace", systemImage: "map")
+                    Label("aGIS map workspace", systemImage: "map")
                         .font(.caption.weight(.semibold))
-                    Text("Imported files are stored locally. GIS layer rendering is the next engine milestone.")
+                    Text(mapStatusText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -153,12 +210,23 @@ struct ContentView: View {
         .background(Color(uiColor: .systemBackground))
     }
 
+    private var mapStatusText: String {
+        let count = layers.reduce(0) { $0 + $1.features.count }
+        if count > 0 {
+            return "\(count) GeoJSON feature(s) loaded and drawn. Other GIS formats are stored in the workspace pending native GDAL/PROJ integration."
+        }
+        return "Open a project or add data. GeoJSON vector features can currently be parsed and drawn; full GDAL raster and vector support is still under development."
+    }
+
     private var tabBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(tabs, id: \.self) { tab in
                     Button {
                         selectedTab = tab
+                        if tab != "Map" {
+                            alertMessage = "\(tab) workspace is being connected to the GIS engine."
+                        }
                     } label: {
                         Text(tab)
                             .font(.subheadline.weight(selectedTab == tab ? .semibold : .regular))
@@ -178,7 +246,7 @@ struct ContentView: View {
         .background(.bar)
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
+    private func handleDataImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let error):
             alertMessage = "Could not open the selected files: \(error.localizedDescription)"
@@ -200,6 +268,9 @@ struct ContentView: View {
             try fileManager.createDirectory(at: importFolder, withIntermediateDirectories: true)
 
             var importedCount = 0
+            var parsedGeoJSONCount = 0
+            var failures: [String] = []
+
             for sourceURL in urls {
                 let hasAccess = sourceURL.startAccessingSecurityScopedResource()
                 defer {
@@ -212,21 +283,126 @@ struct ContentView: View {
                 try fileManager.copyItem(at: sourceURL, to: destination)
 
                 let kind = LayerKind.from(fileExtension: destination.pathExtension)
+                var features: [GeoJSONFeature] = []
+                if ["geojson", "json"].contains(destination.pathExtension.lowercased()) {
+                    do {
+                        let data = try Data(contentsOf: destination)
+                        features = try GeoJSONService.decode(data).features
+                        parsedGeoJSONCount += 1
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
+
                 let layer = MapLayer(
                     name: sourceURL.deletingPathExtension().lastPathComponent,
                     kind: kind,
                     color: color(for: kind),
-                    sourceURL: destination
+                    sourceURL: destination,
+                    features: features
                 )
                 layers.insert(layer, at: 0)
                 selectedLayerID = layer.id
                 importedCount += 1
+
+                if let coordinate = firstCoordinate(in: features) {
+                    cameraPosition = .region(MKCoordinateRegion(
+                        center: coordinate,
+                        span: MKCoordinateSpan(latitudeDelta: 0.5, longitudeDelta: 0.5)
+                    ))
+                }
             }
 
-            alertMessage = "Imported \(importedCount) file(s) into aGIS local storage. These files are listed in Contents; spatial rendering and editing are not connected yet."
+            let unsupported = importedCount - parsedGeoJSONCount
+            var message = "Imported \(importedCount) file(s). \(parsedGeoJSONCount) GeoJSON file(s) were parsed and their features are drawn on the map."
+            if unsupported > 0 {
+                message += " \(unsupported) other file(s) are stored and listed only; GDAL-backed rendering for Shapefile, GeoPackage, FileGDB and raster formats is not connected yet."
+            }
+            if !failures.isEmpty {
+                message += "\n\nGeoJSON read issues:\n" + failures.joined(separator: "\n")
+            }
+            alertMessage = message
         } catch {
             alertMessage = "Import failed: \(error.localizedDescription)"
         }
+    }
+
+    private func handleProjectOpen(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            alertMessage = "Could not open project: \(error.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let hasAccess = url.startAccessingSecurityScopedResource()
+            defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let project = try JSONDecoder().decode(GISProject.self, from: Data(contentsOf: url))
+                guard project.format == "agis-project", project.version <= GISProject.currentVersion else {
+                    throw CocoaError(.fileReadUnsupportedScheme)
+                }
+                layers = project.layers.map { item in
+                    let kind = LayerKind(rawValue: item.kind) ?? .unknown
+                    return MapLayer(
+                        id: UUID(uuidString: item.id) ?? UUID(),
+                        name: item.name,
+                        kind: kind,
+                        isVisible: item.visible,
+                        color: color(for: kind),
+                        features: item.features,
+                        crs: item.crs
+                    )
+                }
+                selectedLayerID = project.activeLayerID.flatMap(UUID.init(uuidString:))
+                cameraPosition = .region(MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(latitude: project.mapView.latitude, longitude: project.mapView.longitude),
+                    span: MKCoordinateSpan(
+                        latitudeDelta: max(0.001, 180 / pow(2, project.mapView.zoom)),
+                        longitudeDelta: max(0.001, 360 / pow(2, project.mapView.zoom))
+                    )
+                ))
+                alertMessage = "Opened aGIS project: \(project.name). Vector feature data and map view were restored. External source files are not copied into the project yet."
+            } catch {
+                alertMessage = "Project could not be opened: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleProjectSave(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            alertMessage = "Project saved: \(url.lastPathComponent)"
+        case .failure(let error):
+            alertMessage = "Project save failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func makeProject() -> GISProject {
+        GISProject(
+            name: "aGIS Project",
+            layers: layers.map { layer in
+                GISProjectLayer(
+                    id: layer.id.uuidString,
+                    name: layer.name,
+                    kind: layer.kind.rawValue,
+                    visible: layer.isVisible,
+                    colorHex: "",
+                    features: layer.features,
+                    sourceFilename: layer.sourceURL?.lastPathComponent,
+                    crs: layer.crs
+                )
+            },
+            activeLayerID: selectedLayerID?.uuidString
+        )
+    }
+
+    private func firstCoordinate(in features: [GeoJSONFeature]) -> CLLocationCoordinate2D? {
+        for feature in features {
+            guard let geometry = feature.geometry else { continue }
+            if let point = geometry.pointCoordinates.first { return point }
+            if let line = geometry.lineCoordinateGroups.first?.first { return line }
+            if let polygon = geometry.polygonCoordinateGroups.first?.first { return polygon }
+        }
+        return nil
     }
 
     private func color(for kind: LayerKind) -> Color {
