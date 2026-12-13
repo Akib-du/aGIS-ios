@@ -13,8 +13,11 @@ This checklist tracks the Android aGIS source and the broader offline-first GIS 
 - [x] Zoom to layer.
 - [x] Map placemarks: create at map center, render, zoom to and delete.
 - [x] Persist placemarks with the project.
-- [ ] Custom OSM/Esri online basemap providers with attribution.
-- [ ] No-basemap mode and user-selected tile URL providers.
+- [x] Separate XYZ tile viewer for OpenStreetMap and Esri World Imagery with attribution.
+- [x] Open user-supplied offline MBTiles in a separate MapKit tile-overlay view.
+- [ ] Custom XYZ providers inside the primary aGIS map canvas.
+- [ ] No-basemap mode and user-managed tile URL providers.
+- [ ] Online tile caching and offline-region download/management.
 - [ ] Full landscape-first iPad ribbon/panels with touch-resizable Contents and Geoprocessing panes.
 
 ## Data access and interoperability
@@ -30,12 +33,10 @@ This checklist tracks the Android aGIS source and the broader offline-first GIS 
 - [x] File Geodatabase feature-class discovery and read, with CRS transformation to WGS84.
 - [x] GeoTIFF load/warp through GDALKit and display on the MapKit canvas.
 - [x] Raster preview and layer opacity styling.
-- [x] Open user-supplied offline MBTiles files in a MapKit tile-overlay view.
 - [ ] GeoPackage in-place write-back and raster tile-table rendering.
 - [ ] File Geodatabase write-back and advanced dataset edit support.
-- [ ] Raster renderer: grayscale, user-selected RGB bands, percent clip/histogram stretch, colour ramps and NoData transparency.
+- [ ] Raster renderer: grayscale, selectable RGB bands, percent clip/histogram stretch, colour ramps and NoData transparency.
 - [ ] Repair/relink missing sources and more robust project-relative data-path management.
-- [ ] Download/manage offline map regions and cache online basemap tiles.
 
 ## Projects and attributes
 
@@ -68,13 +69,14 @@ This checklist tracks the Android aGIS source and the broader offline-first GIS 
 ## Coordinate reference systems and vector processing
 
 - [x] Use GISTools/PROJ-backed transformations in vector import and processing paths.
+- [x] Coordinate transform inspector with common EPSG presets (including UTM 45N/46N/47N) and manual EPSG input.
 - [x] Metric vector Buffer with optional dissolve.
 - [x] Clip by layer bounding extent.
 - [x] Merge vector layers.
 - [x] Dissolve polygons by attribute.
 - [x] Polygon Intersection, Difference and Union.
 - [x] Convex Hull.
-- [ ] CRS search/selection UI and per-layer coordinate-system inspection tools.
+- [ ] Layer CRS override/assignment and CRS search catalogue UI.
 - [ ] Full geometry repair, topology checking and spatial indexes.
 - [ ] Additional spatial selection and nearest-feature query tools.
 
@@ -83,13 +85,17 @@ This checklist tracks the Android aGIS source and the broader offline-first GIS 
 - [x] Raster band calculator: Add, Subtract, Multiply and Divide.
 - [x] NDVI, NDBI, SAVI, NDWI and MNDWI.
 - [x] Equal-interval reclassification (2–32 integer classes).
+- [x] GDAL Warp raster reprojection/resampling with nearest, bilinear, cubic and Lanczos.
 - [x] DEM Slope, Aspect and Hillshade.
+- [x] DEM TRI, TPI and Roughness.
+- [x] DEM Profile Curvature and Plan Curvature (north-up projected DEM input).
+- [x] Hydrology TWI and SPI (aligned slope-degree/flow-accumulation inputs required).
+- [x] Landsat Level-1 and Level-2 LST calculation.
+- [x] Rural-reference UHI anomaly raster and UTFVI.
 - [ ] Multi-band RGB/false-colour composite renderer and band selector.
-- [ ] Raster reproject, resample and clip tools in the toolbox.
-- [ ] Raster-to-polygon, polygon-to-raster and zonal statistics.
-- [ ] Curvature, TWI, SPI, TRI and additional terrain derivatives.
-- [ ] LST, UHI, UTFVI and thermal remote-sensing workflow.
-- [ ] Classification, histogram/statistics panels and NoData-aware raster algebra across multiple inputs.
+- [ ] Raster clip, raster-to-polygon, polygon-to-raster and zonal statistics.
+- [ ] Thermal urban/rural reference-mask workflow and UHI class mapping.
+- [ ] Classification, histogram/statistics panels and multi-input NoData-aware raster algebra.
 - [ ] Processing queue with progress, cancellation, output management and history.
 
 ## Layout and automation
@@ -114,5 +120,8 @@ This checklist tracks the Android aGIS source and the broader offline-first GIS 
 
 - Android ARM64 GDAL binaries cannot be reused as iOS libraries; this app links a separate Apple-platform GDALKit XCFramework.
 - Editing operations update the project layer. Source-file overwrite/write-back is not yet implemented.
-- The iOS Simulator and generic device targets have CI builds, but that is compile validation, not a substitute for runtime testing on a physical device with sample GIS data.
+- TWI/SPI require aligned slope and flow accumulation rasters; the app checks grid alignment rather than regridding them automatically.
+- Level-1 LST requires correct thermal calibration constants from product metadata. UHI anomaly uses a user-supplied rural reference mean; UTFVI uses the valid raster mean in Kelvin.
+- Curvature uses a 3×3 finite-difference algorithm and requires a north-up DEM in a projected metre-based CRS.
+- The iOS Simulator and generic device targets have CI builds, but compile validation is not a substitute for runtime testing on physical devices with sample GIS data.
 - A Python runtime and full parity for every Android toolbox feature remain outstanding.
