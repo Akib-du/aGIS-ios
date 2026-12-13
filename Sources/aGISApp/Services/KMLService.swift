@@ -27,10 +27,8 @@ enum KMLService {
     static func encode(_ features: [GeoJSONFeature]) throws -> Data {
         var placemarks: [String] = []
         for feature in features {
-            guard let geometry = feature.geometry,
-                  let nameValue = feature.properties?["name"] ?? feature.properties?["Name"] else {
-                continue
-            }
+            guard let geometry = feature.geometry else { continue }
+            let nameValue = feature.properties?["name"] ?? feature.properties?["Name"] ?? .string(feature.id)
             let name = xmlEscape(nameValue.displayString)
             switch geometry.type {
             case "Point":
