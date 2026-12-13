@@ -127,7 +127,7 @@ private final class KMLParserDelegate: NSObject, XMLParserDelegate {
                 let positions = parseCoordinates(textBuffer)
                 if currentGeometryType == "Point", let first = positions.first {
                     features.append(GeoJSONFeature(
-                        geometry: GeoJSONGeometry(type: "Point", coordinates: .array(first))
+                        geometry: GeoJSONGeometry(type: "Point", coordinates: .array([first]))
                     , properties: ["name": .string(currentName)]))
                     currentGeometryType = nil
                 } else if currentGeometryType == "LineString", positions.count >= 2 {
