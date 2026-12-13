@@ -2,6 +2,7 @@ import SwiftUI
 import MapKit
 import GDALKit
 import UniformTypeIdentifiers
+import ZIPFoundation
 
 private struct RasterMapImage: @unchecked Sendable {
     let image: CGImage
@@ -954,6 +955,39 @@ struct ContentView: View {
                     continue
                 }
 
+                if ext == "zip" {
+                    let hasAccess = sourceURL.startAccessingSecurityScopedResource()
+                    defer { if hasAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+
+                    let archiveCopy = importFolder.appendingPathComponent(
+                        "\(UUID().uuidString.prefix(8))_\(sourceURL.lastPathComponent)"
+                    )
+                    do {
+                        try fileManager.copyItem(at: sourceURL, to: archiveCopy)
+                        let shapefileURL = try extractShapefileArchive(
+                            archiveCopy,
+                            into: importFolder
+                        )
+                        let features = try GISVectorIOService.readShapefile(from: shapefileURL)
+                        let layer = MapLayer(
+                            name: shapefileURL.deletingPathExtension().lastPathComponent,
+                            kind: .vector,
+                            color: color(for: .vector),
+                            sourceURL: shapefileURL,
+                            features: features,
+                            crs: "EPSG:4326"
+                        )
+                        layers.insert(layer, at: 0)
+                        selectedLayerID = layer.id
+                        importedCount += 1
+                        parsedVectorFileCount += 1
+                        zoomToLayer(layer)
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
+                    continue
+                }
+
                 if ext == "shp" {
                     let companions = urls.filter { candidate in
                         let candidateExt = candidate.pathExtension.lowercased()
@@ -1140,6 +1174,90 @@ struct ContentView: View {
         } catch {
             alertMessage = "Could not read File Geodatabase layer '\(layerName)': \(error.localizedDescription)"
         }
+    }
+
+    private func extractShapefileArchive(_ archiveURL: URL, into importFolder: URL) throws -> URL {
+        enum ArchiveError: LocalizedError {
+            case noShapefile
+            case multipleShapefiles
+            case unsafePath
+            case incompleteBundle
+
+            var errorDescription: String? {
+                switch self {
+                case .noShapefile: return "The ZIP archive does not contain a Shapefile (.shp)."
+                case .multipleShapefiles: return "The ZIP contains multiple Shapefiles. Extract it and import the intended .shp file with its sidecars."
+                case .unsafePath: return "The ZIP contains an unsafe archive path."
+                case .incompleteBundle: return "The ZIP does not contain a readable Shapefile bundle."
+                }
+            }
+        }
+
+        let archive = try Archive(url: archiveURL, accessMode: .read)
+        let shapeEntries = archive.filter {
+            $0.type == .file && URL(fileURLWithPath: $0.path).pathExtension.lowercased() == "shp"
+        }
+        guard !shapeEntries.isEmpty else { throw ArchiveError.noShapefile }
+        guard shapeEntries.count == 1, let shapeEntry = shapeEntries.first else {
+            throw ArchiveError.multipleShapefiles
+        }
+
+        let pathComponents = shapeEntry.path.split(separator: "/").map(String.init)
+        guard !shapeEntry.path.hasPrefix("/"),
+              !shapeEntry.path.contains("\\"),
+              !pathComponents.isEmpty,
+              !pathComponents.contains(".."),
+              !pathComponents.contains(".") else {
+            throw ArchiveError.unsafePath
+        }
+
+        let stem = URL(fileURLWithPath: shapeEntry.path)
+            .deletingPathExtension()
+            .lastPathComponent
+            .lowercased()
+        let parent = Array(pathComponents.dropLast())
+        let sidecarExtensions: Set<String> = ["shp", "shx", "dbf", "prj", "cpg"]
+        let destinationRoot = importFolder.appendingPathComponent(
+            "ShapefileZIP_\(UUID().uuidString.prefix(8))",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: destinationRoot,
+            withIntermediateDirectories: true
+        )
+
+        var extractedShape: URL?
+        for entry in archive where entry.type == .file {
+            let components = entry.path.split(separator: "/").map(String.init)
+            guard !entry.path.hasPrefix("/"),
+                  !entry.path.contains("\\"),
+                  !components.isEmpty,
+                  !components.contains(".."),
+                  !components.contains(".") else {
+                throw ArchiveError.unsafePath
+            }
+
+            let entryURL = URL(fileURLWithPath: entry.path)
+            let extensionName = entryURL.pathExtension.lowercased()
+            let entryStem = entryURL.deletingPathExtension().lastPathComponent.lowercased()
+            let entryParent = Array(components.dropLast())
+            guard entryParent == parent,
+                  entryStem == stem,
+                  sidecarExtensions.contains(extensionName) else { continue }
+
+            let destination = components.reduce(destinationRoot) {
+                $0.appendingPathComponent($1, isDirectory: false)
+            }
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            _ = try archive.extract(entry, to: destination)
+            if extensionName == "shp" { extractedShape = destination }
+        }
+
+        guard let extractedShape else { throw ArchiveError.incompleteBundle }
+        return extractedShape
     }
 
     private func importGeoPackageTable(_ table: String, from package: PendingGeoPackage) {
