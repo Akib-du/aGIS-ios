@@ -2,6 +2,13 @@ import SwiftUI
 import MapKit
 import UniformTypeIdentifiers
 
+private struct PendingGeoPackage: Identifiable {
+    let id = UUID()
+    let url: URL
+    let displayName: String
+    let tables: [String]
+}
+
 private enum GISBasemap: String, CaseIterable, Identifiable {
     case standard = "Road"
     case imagery = "Satellite"
@@ -38,6 +45,7 @@ struct ContentView: View {
     @State private var currentMapZoom = 6.0
     @State private var propertiesLayerID: UUID?
     @State private var showLayerProperties = false
+    @State private var pendingGeoPackage: PendingGeoPackage?
     @State private var digitizingGeometryType: String?
     @State private var digitizingLayerID: UUID?
     @State private var sketchCoordinates: [CLLocationCoordinate2D] = []
@@ -164,6 +172,35 @@ struct ContentView: View {
                 AttributeTableView(layer: $layers[index])
             } else {
                 ContentUnavailableView("Layer unavailable", systemImage: "tablecells")
+            }
+        }
+        .sheet(item: $pendingGeoPackage) { package in
+            NavigationStack {
+                List {
+                    Section {
+                        Text(package.displayName)
+                            .font(.headline)
+                        Text("Choose a vector feature table to add as a map layer. You can add more than one table.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Section("Feature tables") {
+                        ForEach(package.tables, id: \.self) { table in
+                            Button {
+                                importGeoPackageTable(table, from: package)
+                            } label: {
+                                Label(table, systemImage: "tablecells")
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("GeoPackage layers")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { pendingGeoPackage = nil }
+                    }
+                }
             }
         }
         .alert("aGIS", isPresented: Binding(
@@ -503,11 +540,13 @@ struct ContentView: View {
         case .failure(let error):
             alertMessage = "Could not open the selected files: \(error.localizedDescription)"
         case .success(let urls):
-            importFiles(urls)
+            Task { @MainActor in
+                await importFiles(urls)
+            }
         }
     }
 
-    private func importFiles(_ urls: [URL]) {
+    private func importFiles(_ urls: [URL]) async {
         let fileManager = FileManager.default
         do {
             let documents = try fileManager.url(
@@ -521,9 +560,84 @@ struct ContentView: View {
 
             var importedCount = 0
             var parsedVectorFileCount = 0
+            var pendingTableCount = 0
             var failures: [String] = []
+            var handledPaths = Set<String>()
+
+            let selectedShapefiles = urls.filter { $0.pathExtension.lowercased() == "shp" }
 
             for sourceURL in urls {
+                let sourcePath = sourceURL.standardizedFileURL.path
+                if handledPaths.contains(sourcePath) { continue }
+
+                let ext = sourceURL.pathExtension.lowercased()
+                let sourceStem = sourceURL.deletingPathExtension().lastPathComponent.lowercased()
+                let parentPath = sourceURL.deletingLastPathComponent().standardizedFileURL.path
+
+                // A Shapefile is a multi-file dataset. Select its matching sidecars
+                // (SHP/DBF and optional SHX/PRJ/CPG) together in the Files picker.
+                if ["dbf", "shx", "prj", "cpg"].contains(ext),
+                   selectedShapefiles.contains(where: {
+                       $0.deletingLastPathComponent().standardizedFileURL.path == parentPath
+                           && $0.deletingPathExtension().lastPathComponent.lowercased() == sourceStem
+                   }) {
+                    handledPaths.insert(sourcePath)
+                    continue
+                }
+
+                if ext == "shp" {
+                    let companions = urls.filter { candidate in
+                        let candidateExt = candidate.pathExtension.lowercased()
+                        return candidate.deletingLastPathComponent().standardizedFileURL.path == parentPath
+                            && candidate.deletingPathExtension().lastPathComponent.lowercased() == sourceStem
+                            && ["shp", "dbf", "shx", "prj", "cpg"].contains(candidateExt)
+                    }
+                    let bundleFolder = importFolder.appendingPathComponent(
+                        "Shapefile_\(UUID().uuidString.prefix(8))",
+                        isDirectory: true
+                    )
+                    try fileManager.createDirectory(at: bundleFolder, withIntermediateDirectories: true)
+                    var copiedShapefileURL: URL?
+
+                    for componentURL in companions {
+                        let hasAccess = componentURL.startAccessingSecurityScopedResource()
+                        defer {
+                            if hasAccess { componentURL.stopAccessingSecurityScopedResource() }
+                        }
+                        let copiedURL = bundleFolder.appendingPathComponent(componentURL.lastPathComponent)
+                        try fileManager.copyItem(at: componentURL, to: copiedURL)
+                        handledPaths.insert(componentURL.standardizedFileURL.path)
+                        if componentURL.pathExtension.lowercased() == "shp" {
+                            copiedShapefileURL = copiedURL
+                        }
+                    }
+
+                    guard let copiedShapefileURL else {
+                        failures.append("\(sourceURL.lastPathComponent): the .shp component was not copied.")
+                        continue
+                    }
+
+                    do {
+                        let features = try GISVectorIOService.readShapefile(from: copiedShapefileURL)
+                        let layer = MapLayer(
+                            name: sourceURL.deletingPathExtension().lastPathComponent,
+                            kind: .vector,
+                            color: color(for: .vector),
+                            sourceURL: copiedShapefileURL,
+                            features: features,
+                            crs: "EPSG:4326"
+                        )
+                        layers.insert(layer, at: 0)
+                        selectedLayerID = layer.id
+                        importedCount += 1
+                        parsedVectorFileCount += 1
+                        zoomToLayer(layer)
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
+                    continue
+                }
+
                 let hasAccess = sourceURL.startAccessingSecurityScopedResource()
                 defer {
                     if hasAccess { sourceURL.stopAccessingSecurityScopedResource() }
@@ -536,53 +650,91 @@ struct ContentView: View {
 
                 let kind = LayerKind.from(fileExtension: destination.pathExtension)
                 var features: [GeoJSONFeature] = []
-                if ["geojson", "json"].contains(destination.pathExtension.lowercased()) {
+                var shouldAddFileLayer = true
+
+                if ["geojson", "json"].contains(ext) {
                     do {
-                        let data = try Data(contentsOf: destination)
-                        features = try GeoJSONService.decode(data).features
+                        features = try GeoJSONService.decode(Data(contentsOf: destination)).features
                         parsedVectorFileCount += 1
                     } catch {
                         failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
                     }
-                } else if destination.pathExtension.lowercased() == "kml" {
+                } else if ext == "kml" {
                     do {
                         features = try KMLService.decode(Data(contentsOf: destination))
                         parsedVectorFileCount += 1
                     } catch {
                         failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
                     }
+                } else if ext == "gpkg" {
+                    do {
+                        let tables = try await GISVectorIOService.geopackageFeatureTables(in: destination)
+                        if tables.count == 1, let table = tables.first {
+                            features = try GISVectorIOService.readGeoPackage(from: destination, table: table)
+                            parsedVectorFileCount += 1
+                        } else {
+                            pendingGeoPackage = PendingGeoPackage(
+                                url: destination,
+                                displayName: sourceURL.lastPathComponent,
+                                tables: tables
+                            )
+                            pendingTableCount += 1
+                            shouldAddFileLayer = false
+                        }
+                    } catch {
+                        failures.append("\(sourceURL.lastPathComponent): \(error.localizedDescription)")
+                    }
                 }
 
-                let layer = MapLayer(
-                    name: sourceURL.deletingPathExtension().lastPathComponent,
-                    kind: kind,
-                    color: color(for: kind),
-                    sourceURL: destination,
-                    features: features
-                )
-                layers.insert(layer, at: 0)
-                selectedLayerID = layer.id
-                importedCount += 1
-
-                if let coordinate = firstCoordinate(in: features) {
-                    cameraPosition = .region(MKCoordinateRegion(
-                        center: coordinate,
-                        span: MKCoordinateSpan(latitudeDelta: 0.5, longitudeDelta: 0.5)
-                    ))
+                if shouldAddFileLayer {
+                    let layer = MapLayer(
+                        name: sourceURL.deletingPathExtension().lastPathComponent,
+                        kind: kind,
+                        color: color(for: kind),
+                        sourceURL: destination,
+                        features: features,
+                        crs: "EPSG:4326"
+                    )
+                    layers.insert(layer, at: 0)
+                    selectedLayerID = layer.id
+                    importedCount += 1
+                    if !features.isEmpty { zoomToLayer(layer) }
+                } else {
+                    importedCount += 1
                 }
             }
 
-            let unsupported = importedCount - parsedVectorFileCount
-            var message = "Imported \(importedCount) file(s). \(parsedVectorFileCount) GeoJSON/KML file(s) were parsed and their supported features are drawn on the map."
-            if unsupported > 0 {
-                message += " \(unsupported) other file(s) are stored and listed only; GDAL-backed rendering for Shapefile, GeoPackage, FileGDB and raster formats is not connected yet."
+            var message = "Imported \(importedCount) dataset(s). \(parsedVectorFileCount) vector dataset(s) were decoded and are ready to display."
+            if pendingTableCount > 0 {
+                message += " Choose the GeoPackage feature table(s) in the open table selector."
             }
             if !failures.isEmpty {
-                message += "\n\nGeoJSON read issues:\n" + failures.joined(separator: "\n")
+                message += "\n\nSome files could not be read:\n" + failures.joined(separator: "\n")
             }
-            alertMessage = message
+            if pendingTableCount == 0 || !failures.isEmpty {
+                alertMessage = message
+            }
         } catch {
             alertMessage = "Import failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func importGeoPackageTable(_ table: String, from package: PendingGeoPackage) {
+        do {
+            let features = try GISVectorIOService.readGeoPackage(from: package.url, table: table)
+            let layer = MapLayer(
+                name: "\(package.displayName) • \(table)",
+                kind: .vector,
+                color: color(for: .vector),
+                sourceURL: package.url,
+                features: features,
+                crs: "EPSG:4326"
+            )
+            layers.insert(layer, at: 0)
+            selectedLayerID = layer.id
+            zoomToLayer(layer)
+        } catch {
+            alertMessage = "Could not read GeoPackage table '\(table)': \(error.localizedDescription)"
         }
     }
 
