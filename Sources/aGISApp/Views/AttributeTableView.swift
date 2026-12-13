@@ -184,7 +184,40 @@ private struct AttributeValueRow: View {
 private struct EditableAttribute: Identifiable {
     var key: String
     var value: String
+    var original: JSONValue
     var id: String { key }
+
+    func typedValue() -> JSONValue {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch original {
+        case .number:
+            return Double(trimmed).map(JSONValue.number) ?? .string(value)
+        case .bool:
+            if trimmed.caseInsensitiveCompare("true") == .orderedSame { return .bool(true) }
+            if trimmed.caseInsensitiveCompare("false") == .orderedSame { return .bool(false) }
+            return .string(value)
+        case .null:
+            if trimmed.isEmpty { return .null }
+            if trimmed.caseInsensitiveCompare("true") == .orderedSame { return .bool(true) }
+            if trimmed.caseInsensitiveCompare("false") == .orderedSame { return .bool(false) }
+            if let number = Double(trimmed) { return .number(number) }
+            return .string(value)
+        case .object, .array:
+            if let data = trimmed.data(using: .utf8),
+               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+               json.arrayValue != nil || isObject(json) {
+                return json
+            }
+            return .string(value)
+        case .string:
+            return .string(value)
+        }
+    }
+
+    private func isObject(_ value: JSONValue) -> Bool {
+        if case .object = value { return true }
+        return false
+    }
 }
 
 private struct FeatureAttributeEditor: View {
@@ -198,7 +231,8 @@ private struct FeatureAttributeEditor: View {
         self.onSave = onSave
         let properties = feature.properties ?? [:]
         let rows = properties.keys.sorted().map { key in
-            EditableAttribute(key: key, value: properties[key]?.displayString ?? "")
+            let original = properties[key] ?? .null
+            return EditableAttribute(key: key, value: original.displayString, original: original)
         }
         _attributes = State(initialValue: rows)
     }
@@ -212,9 +246,22 @@ private struct FeatureAttributeEditor: View {
                 }
                 Section("Attributes") {
                     ForEach(attributes.indices, id: \.self) { index in
-                        TextField(attributes[index].key, text: $attributes[index].value, axis: .vertical)
-                            .lineLimit(1...3)
+                        HStack(spacing: 8) {
+                            TextField(attributes[index].key, text: $attributes[index].value, axis: .vertical)
+                                .lineLimit(1...3)
+                            Button(role: .destructive) {
+                                attributes.remove(at: index)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Delete field \(attributes[index].key)")
+                        }
                     }
+                    Text("Numbers and booleans retain their data type when valid. Use the trash icon to remove a field from this feature.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Edit attributes")
@@ -226,7 +273,7 @@ private struct FeatureAttributeEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         let values = attributes.map { item in
-                            (item.key, JSONValue.string(item.value))
+                            (item.key, item.typedValue())
                         }
                         var updated = feature
                         updated.properties = Dictionary(uniqueKeysWithValues: values)
