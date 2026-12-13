@@ -90,7 +90,7 @@ private struct XYZBasemapMapView: UIViewRepresentable {
         overlay.canReplaceMapContent = true
         overlay.tileSize = CGSize(width: 256, height: 256)
         overlay.minimumZ = 0
-        overlay.maximumZ = CGFloat(provider.maximumZoom)
+        overlay.maximumZ = provider.maximumZoom
         context.coordinator.tileOverlay = overlay
         mapView.addOverlay(overlay, level: .aboveLabels)
 
@@ -113,7 +113,7 @@ private struct XYZBasemapMapView: UIViewRepresentable {
         overlay.canReplaceMapContent = true
         overlay.tileSize = CGSize(width: 256, height: 256)
         overlay.minimumZ = 0
-        overlay.maximumZ = CGFloat(provider.maximumZoom)
+        overlay.maximumZ = provider.maximumZoom
         context.coordinator.tileOverlay = overlay
         mapView.addOverlay(overlay, level: .aboveLabels)
     }
