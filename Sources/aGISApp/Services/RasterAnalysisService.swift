@@ -20,6 +20,22 @@ enum RasterSpectralIndex: String, CaseIterable, Identifiable {
     }
 }
 
+enum RasterMathOperation: String, CaseIterable, Identifiable {
+    case add = "Add"
+    case subtract = "Subtract"
+    case multiply = "Multiply"
+    case divide = "Divide"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .add: return "+"
+        case .subtract: return "−"
+        case .multiply: return "×"
+        case .divide: return "÷"
+        }
+    }
+}
+
 enum RasterTerrainOperation: String, CaseIterable, Identifiable {
     case slope = "Slope"
     case aspect = "Aspect"
@@ -200,6 +216,121 @@ enum RasterAnalysisService {
             row += rows
         }
 
+        GDALFlushCache(output)
+    }
+
+
+    /// Calculates arithmetic between two bands in row blocks without loading the full raster into memory.
+    static func calculateMath(
+        sourceURL: URL,
+        outputURL: URL,
+        bandA: Int,
+        bandB: Int,
+        operation: RasterMathOperation
+    ) throws {
+        guard let source = GDALOpen(sourceURL.path, GA_ReadOnly) else {
+            throw RasterAnalysisError.cannotOpen
+        }
+        defer { GDALClose(source) }
+
+        let width = Int(GDALGetRasterXSize(source))
+        let height = Int(GDALGetRasterYSize(source))
+        let bandCount = Int(GDALGetRasterCount(source))
+        guard width > 0, height > 0 else { throw RasterAnalysisError.cannotOpen }
+        guard bandA >= 1, bandA <= bandCount, bandB >= 1, bandB <= bandCount else {
+            throw RasterAnalysisError.unsupportedBandCount
+        }
+
+        var geotransform = [Double](repeating: 0, count: 6)
+        let hasTransform = GDALGetGeoTransform(source, &geotransform) == CE_None
+        let projection = GDALGetProjectionRef(source)
+        let driver = "GTiff".withCString { GDALGetDriverByName($0) }
+        guard let driver else { throw RasterAnalysisError.createFailed }
+        try? FileManager.default.removeItem(at: outputURL)
+        let output = outputURL.path.withCString {
+            GDALCreate(driver, $0, Int32(width), Int32(height), 1, GDT_Float32, nil)
+        }
+        guard let output else { throw RasterAnalysisError.createFailed }
+        defer { GDALClose(output) }
+
+        if hasTransform { GDALSetGeoTransform(output, &geotransform) }
+        if let projection { GDALSetProjection(output, projection) }
+        guard let outputBand = GDALGetRasterBand(output, 1),
+              let sourceBandA = GDALGetRasterBand(source, Int32(bandA)),
+              let sourceBandB = GDALGetRasterBand(source, Int32(bandB)) else {
+            throw RasterAnalysisError.invalidBand
+        }
+
+        let outputNoData = -9999.0
+        GDALSetRasterNoDataValue(outputBand, outputNoData)
+        let description = "aGIS Band Calculator: B\(bandA) \(operation.symbol) B\(bandB)"
+        description.withCString { GDALSetDescription(outputBand, $0) }
+
+        var hasNoDataA: Int32 = 0
+        var hasNoDataB: Int32 = 0
+        let noDataA = Float(GDALGetRasterNoDataValue(sourceBandA, &hasNoDataA))
+        let noDataB = Float(GDALGetRasterNoDataValue(sourceBandB, &hasNoDataB))
+
+        let rowBlock = 256
+        var row = 0
+        while row < height {
+            let rows = min(rowBlock, height - row)
+            let count = width * rows
+            var valuesA = [Float](repeating: 0, count: count)
+            var valuesB = [Float](repeating: 0, count: count)
+
+            let statusA = valuesA.withUnsafeMutableBufferPointer { pointer in
+                GDALRasterIO(
+                    sourceBandA, GF_Read,
+                    0, Int32(row), Int32(width), Int32(rows),
+                    pointer.baseAddress, Int32(width), Int32(rows),
+                    GDT_Float32, 0, 0
+                )
+            }
+            let statusB = valuesB.withUnsafeMutableBufferPointer { pointer in
+                GDALRasterIO(
+                    sourceBandB, GF_Read,
+                    0, Int32(row), Int32(width), Int32(rows),
+                    pointer.baseAddress, Int32(width), Int32(rows),
+                    GDT_Float32, 0, 0
+                )
+            }
+            guard statusA == CE_None, statusB == CE_None else {
+                throw RasterAnalysisError.readFailed
+            }
+
+            var outputValues = [Float](repeating: Float(outputNoData), count: count)
+            for pixel in 0..<count {
+                let a = valuesA[pixel]
+                let b = valuesB[pixel]
+                guard a.isFinite, b.isFinite else { continue }
+                if (hasNoDataA != 0 && a == noDataA) || (hasNoDataB != 0 && b == noDataB) {
+                    continue
+                }
+
+                let value: Float
+                switch operation {
+                case .add: value = a + b
+                case .subtract: value = a - b
+                case .multiply: value = a * b
+                case .divide:
+                    guard abs(b) > 0.000001 else { continue }
+                    value = a / b
+                }
+                if value.isFinite { outputValues[pixel] = value }
+            }
+
+            let writeStatus = outputValues.withUnsafeMutableBufferPointer { pointer in
+                GDALRasterIO(
+                    outputBand, GF_Write,
+                    0, Int32(row), Int32(width), Int32(rows),
+                    pointer.baseAddress, Int32(width), Int32(rows),
+                    GDT_Float32, 0, 0
+                )
+            }
+            guard writeStatus == CE_None else { throw RasterAnalysisError.writeFailed }
+            row += rows
+        }
         GDALFlushCache(output)
     }
 

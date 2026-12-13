@@ -10,6 +10,9 @@ struct RasterAnalysisToolView: View {
     @State private var mode = "Spectral index"
     @State private var index: RasterSpectralIndex = .ndvi
     @State private var terrainOperation: RasterTerrainOperation = .slope
+    @State private var mathOperation: RasterMathOperation = .add
+    @State private var mathBandA = "1"
+    @State private var mathBandB = "2"
     @State private var redBand = "4"
     @State private var greenBand = "3"
     @State private var nirBand = "8"
@@ -55,6 +58,7 @@ struct RasterAnalysisToolView: View {
                 Section("Analysis") {
                     Picker("Tool type", selection: $mode) {
                         Text("Spectral index").tag("Spectral index")
+                        Text("Raster calculator").tag("Raster calculator")
                         Text("Terrain").tag("Terrain")
                     }
                     if mode == "Spectral index" {
@@ -73,6 +77,17 @@ struct RasterAnalysisToolView: View {
                         if index == .savi {
                             bandField("Soil adjustment L (0–1)", value: $soilAdjustment)
                         }
+                    } else if mode == "Raster calculator" {
+                        Picker("Operation", selection: $mathOperation) {
+                            ForEach(RasterMathOperation.allCases) { item in
+                                Text("\(item.rawValue) (\(item.symbol))").tag(item)
+                            }
+                        }
+                        bandField("Band A", value: $mathBandA)
+                        bandField("Band B", value: $mathBandB)
+                        Text("B\(mathBandA) \(mathOperation.symbol) B\(mathBandB). Division by zero and source NoData pixels are written as NoData in the output.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } else {
                         Picker("Terrain operation", selection: $terrainOperation) {
                             ForEach(RasterTerrainOperation.allCases) { item in
@@ -137,6 +152,9 @@ struct RasterAnalysisToolView: View {
 
     private var validParameters: Bool {
         if mode == "Terrain" { return true }
+        if mode == "Raster calculator" {
+            return (Int(mathBandA) ?? 0) > 0 && (Int(mathBandB) ?? 0) > 0
+        }
         let bandValues = [Int(redBand), Int(greenBand), Int(nirBand), Int(swirBand)]
         guard bandValues.allSatisfy({ ($0 ?? 0) > 0 }) else { return false }
         return index != .savi || (Double(soilAdjustment).map { $0 >= 0 && $0 <= 1 } ?? false)
@@ -154,7 +172,14 @@ struct RasterAnalysisToolView: View {
             return
         }
 
-        let operationName = mode == "Terrain" ? terrainOperation.rawValue : index.rawValue
+        let operationName: String
+        if mode == "Terrain" {
+            operationName = terrainOperation.rawValue
+        } else if mode == "Raster calculator" {
+            operationName = "BandMath_\(mathOperation.rawValue)_B\(mathBandA)_B\(mathBandB)"
+        } else {
+            operationName = index.rawValue
+        }
         let outputURL = outputFolder.appendingPathComponent(
             "\(source.name.replacingOccurrences(of: " ", with: "_"))_\(operationName).tif"
         )
@@ -163,6 +188,8 @@ struct RasterAnalysisToolView: View {
         )
         let selectedIndex = index
         let selectedTerrain = terrainOperation
+        let selectedMathOperation = mathOperation
+        let mathBands = (Int(mathBandA) ?? 1, Int(mathBandB) ?? 1)
         let bands = (
             Int(redBand) ?? 1,
             Int(greenBand) ?? 1,
@@ -181,6 +208,14 @@ struct RasterAnalysisToolView: View {
                             sourceURL: sourceURL,
                             outputURL: outputURL,
                             operation: selectedTerrain
+                        )
+                    } else if selectedMode == "Raster calculator" {
+                        try RasterAnalysisService.calculateMath(
+                            sourceURL: sourceURL,
+                            outputURL: outputURL,
+                            bandA: mathBands.0,
+                            bandB: mathBands.1,
+                            operation: selectedMathOperation
                         )
                     } else {
                         try RasterAnalysisService.calculateIndex(
